@@ -7,7 +7,8 @@
 #define BLE_MANAGER_H
 
 #include <Arduino.h>
-#include <BleCombo.h>
+#include <NimBLEDevice.h>
+#include <NimBLEHIDDevice.h>
 
 class BLEManager {
 public:
@@ -34,7 +35,9 @@ public:
   void sendKeyboardReport(const uint8_t *keys, uint8_t modifiers);
 
 private:
-  BleCombo *_bleCombo;
+  NimBLEServer *_server;
+  NimBLEHIDDevice *_hid;
+  NimBLECharacteristic *_keyboardInput;
 
   /**
    * @brief Sets a unique MAC address derived from the base MAC and slot index.

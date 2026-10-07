@@ -1,5 +1,6 @@
 #include "NVSUtils.h"
 #include <Arduino.h>
+#include <esp_idf_version.h>
 #include <nvs.h>
 #include <nvs_flash.h>
 
@@ -34,8 +35,13 @@ void NVSUtils::copyNamespace(const char *src_ns, const char *dst_ns) {
 
   // Iterate over all entries in source namespace
   nvs_iterator_t it = NULL;
+#if ESP_IDF_VERSION_MAJOR >= 5
   err = nvs_entry_find("nvs", src_ns, NVS_TYPE_ANY, &it);
   while (err == ESP_OK) {
+#else
+  it = nvs_entry_find("nvs", src_ns, NVS_TYPE_ANY);
+  while (it != NULL) {
+#endif
     nvs_entry_info_t info;
     nvs_entry_info(it, &info);
 
@@ -114,7 +120,11 @@ void NVSUtils::copyNamespace(const char *src_ns, const char *dst_ns) {
       break;
     }
     }
+#if ESP_IDF_VERSION_MAJOR >= 5
     err = nvs_entry_next(&it);
+#else
+    it = nvs_entry_next(it);
+#endif
   }
   nvs_release_iterator(it);
 

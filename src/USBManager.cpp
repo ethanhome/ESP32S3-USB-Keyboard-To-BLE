@@ -1,5 +1,9 @@
 #include "USBManager.h"
+#include <esp_idf_version.h>
 #include <hid_usage_keyboard.h>
+#if CONFIG_IDF_TARGET_ESP32S3 && ESP_IDF_VERSION_MAJOR >= 5
+#include <hal/usb_dwc_ll.h>
+#endif
 
 KeyboardReportCallback USBManager::_keyboardCb = nullptr;
 
@@ -13,7 +17,44 @@ typedef struct {
 
 static const char *hid_proto_name_str[] = {"NONE", "KEYBOARD", "MOUSE"};
 
+#if ESP_IDF_VERSION_MAJOR >= 5 && CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+// With the SDK's enumeration filter enabled, a null callback rejects devices.
+// Keep this callback non-blocking; HID interface selection happens later.
+static bool acceptUsbDevice(const usb_device_desc_t *, uint8_t *configuration) {
+  *configuration = 1;
+  return true;
+}
+#endif
+
+void USBManager::logStatus() {
+  uint8_t addresses[8];
+  int count = 0;
+  if (usb_host_device_addr_list_fill(sizeof(addresses), addresses, &count) ==
+      ESP_OK) {
+    Serial.printf("[USB] Enumerated devices: %d\n", count);
+  }
+#if CONFIG_IDF_TARGET_ESP32S3 && ESP_IDF_VERSION_MAJOR >= 5
+  // Read-only root-port diagnostics; do not clear status/interrupt bits.
+  auto *hw = USB_DWC_LL_GET_HW(0);
+  Serial.printf("[USB] Root port: connected=%d enabled=%d overcurrent=%d\n",
+                usb_dwc_ll_hprt_get_conn_status(hw),
+                usb_dwc_ll_hprt_get_port_en(hw),
+                usb_dwc_ll_hprt_get_port_overcur(hw));
+#endif
+}
+
 void USBManager::begin() {
+  Serial.printf("[USB] ESP-IDF %s | external Hub support: %s\n",
+                esp_get_idf_version(),
+#if CONFIG_USB_HOST_HUBS_SUPPORTED
+                "enabled"
+#else
+                "disabled"
+#endif
+  );
+  // The driver may report an already attached keyboard during installation.
+  hid_host_event_queue = xQueueCreate(10, sizeof(hid_host_event_queue_t));
+  assert(hid_host_event_queue != nullptr);
   Serial.println("[USB] Installing USB Host library...");
   BaseType_t task_created =
       xTaskCreatePinnedToCore(usb_lib_task, "usb_events", 4096,
@@ -42,6 +83,9 @@ void USBManager::usb_lib_task(void *arg) {
   const usb_host_config_t host_config = {
       .skip_phy_setup = false,
       .intr_flags = ESP_INTR_FLAG_LEVEL1,
+#if ESP_IDF_VERSION_MAJOR >= 5 && CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+      .enum_filter_cb = acceptUsbDevice,
+#endif
   };
 
   ESP_ERROR_CHECK(usb_host_install(&host_config));
@@ -59,7 +103,6 @@ void USBManager::usb_lib_task(void *arg) {
 
 void USBManager::hid_host_task(void *pvParameters) {
   hid_host_event_queue_t evt_queue;
-  hid_host_event_queue = xQueueCreate(10, sizeof(hid_host_event_queue_t));
 
   while (true) {
     if (xQueueReceive(hid_host_event_queue, &evt_queue, pdMS_TO_TICKS(50))) {
@@ -74,7 +117,8 @@ void USBManager::hid_host_device_callback(
     const hid_host_driver_event_t event, void *arg) {
   const hid_host_event_queue_t evt_queue = {
       .hid_device_handle = hid_device_handle, .event = event, .arg = arg};
-  xQueueSend(hid_host_event_queue, &evt_queue, 0);
+  if (xQueueSend(hid_host_event_queue, &evt_queue, 0) != pdTRUE)
+    Serial.println("[USB] HID event queue full");
 }
 
 void USBManager::hid_host_device_event(
@@ -93,10 +137,18 @@ void USBManager::hid_host_device_event(
   case HID_HOST_DRIVER_EVENT_CONNECTED:
     Serial.printf("[USB] %s connected!\n",
                   hid_proto_name_str[dev_params.proto]);
+    Serial.printf("[USB] address=%u interface=%u subclass=%u protocol=%u\n",
+                  dev_params.addr, dev_params.iface_num, dev_params.sub_class,
+                  dev_params.proto);
 
     // Skip NONE protocol devices to save hardware channels (max 8 on ESP32-S3)
     if (dev_params.proto == HID_PROTOCOL_NONE) {
       Serial.println("[USB] Skipping NONE protocol device to save channels");
+      break;
+    }
+    if (dev_params.proto != HID_PROTOCOL_KEYBOARD ||
+        dev_params.sub_class != HID_SUBCLASS_BOOT_INTERFACE) {
+      Serial.println("[USB] Skipping interface without boot keyboard support");
       break;
     }
 
@@ -106,8 +158,14 @@ void USBManager::hid_host_device_event(
     }
 
     if (HID_SUBCLASS_BOOT_INTERFACE == dev_params.sub_class) {
-      hid_class_request_set_protocol(hid_device_handle,
-                                     HID_REPORT_PROTOCOL_BOOT);
+      esp_err_t err = hid_class_request_set_protocol(hid_device_handle,
+                                                     HID_REPORT_PROTOCOL_BOOT);
+      if (err != ESP_OK) {
+        Serial.printf("[USB] Failed to set boot protocol: %s\n",
+                      esp_err_to_name(err));
+        hid_host_device_close(hid_device_handle);
+        break;
+      }
       if (HID_PROTOCOL_KEYBOARD == dev_params.proto) {
         hid_class_request_set_idle(hid_device_handle, 0, 0);
       }
@@ -115,6 +173,8 @@ void USBManager::hid_host_device_event(
 
     if (hid_host_device_start(hid_device_handle) != ESP_OK) {
       Serial.println("[USB] Failed to start HID device");
+    } else {
+      Serial.println("[USB] Keyboard input started");
     }
     break;
 

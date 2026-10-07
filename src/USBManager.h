@@ -21,6 +21,9 @@ public:
    */
   static void begin();
 
+  /** @brief Reports the number of successfully enumerated USB devices. */
+  static void logStatus();
+
   /** @brief Sets the callback for incoming keyboard reports. */
   static void setKeyboardCallback(KeyboardReportCallback cb) {
     _keyboardCb = cb;

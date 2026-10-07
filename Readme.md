@@ -34,7 +34,7 @@ You can pair with up to **3 different devices** (e.g., PC, Laptop, Tablet) and s
 **How it works:**
 1. Press `Scroll Lock + 1`. Pair "USB-BLE Dev 1" with your first computer.
 2. Press `Scroll Lock + 2`. The connection drops. Pair "USB-BLE Dev 2" with your second device.
-3. Switch back and forth instantly using the key combos!
+3. Switch back and forth using the key combos. Each switch restarts the ESP32-S3, so allow time for Bluetooth to reconnect.
 4. The active slot is **saved** and restored on reboot.
 5. The **LED** on GPIO 2 blinks to indicate the current slot (1, 2, or 3 blinks).
 
@@ -44,11 +44,38 @@ You can pair with up to **3 different devices** (e.g., PC, Laptop, Tablet) and s
 
 Even if you power the ESP32-S3 from the 5V pin, that power is NOT routed to the USB-C VBUS line.
 
+### Verified Direct-Keyboard Setup
+
+The TEISEKY ESP32-S3 N16R8 board was tested with a Cherry G80-3810 keyboard:
+
+```text
+Computer / power supply -> COM/UART port
+USB keyboard -> USB-C OTG adapter -> native USB port
+```
+
+In the supplied [board schematic](esp32doc/ESP32-S3-SCH.pdf), the back-side
+`USB-OTG` solder jumper bypasses D2 so the board's internal 5V rail can supply
+the native USB port. The front-side `IN-OUT` jumper bypasses D3 for the 5V header
+pin; it serves a different purpose. Confirm the board revision before making
+changes and disconnect all power before soldering. With `USB-OTG` bridged,
+avoid connecting both USB ports to computers or combining external VBUS supplies
+without checking for backfeeding.
+
+Keyboard input, pairing with two computers, and switching back to the first
+computer were verified. A hub was not used in the successful test. USB-C hub
+compatibility also depends on upstream VBUS and CC role configuration; an
+auxiliary-powered hub does not necessarily power its upstream connection.
+
 ### Solutions
 
 #### Option 1: Powered USB Hub (Recommended)
 
 Use a powered USB hub between ESP32-S3 and keyboard:
+
+Hub support requires the Arduino 3 / ESP-IDF 5 build configured in
+`platformio.ini` (pioarduino 55.03.312-1). The older PlatformIO
+`platform = espressif32` build uses ESP-IDF 4.4 and cannot enumerate keyboards
+behind an external hub.
 
 ```
 ESP32-S3 USB-C ──► [Powered USB Hub] ──► USB Keyboard
@@ -99,6 +126,23 @@ pio run
 # Upload to ESP32-S3
 pio run -t upload
 ```
+
+The firmware uses NimBLE-Arduino 2.5.1 and exposes a keyboard HID service.
+After upgrading from the previous keyboard/mouse combo firmware, forget the old
+Bluetooth device on the computer/phone and pair again to refresh cached services.
+
+For troubleshooting, use a 115200 baud UART monitor. Startup should report
+`external Hub support: enabled`, followed by `KEYBOARD connected!` and
+`Keyboard input started` when a supported keyboard is attached. Key presses
+produce `[KB]` reports; successful BLE setup logs encrypted authentication and
+`Keyboard notifications: enabled`. Currently only USB boot-protocol keyboard
+interfaces are forwarded; mouse and vendor-specific/NKRO interfaces are skipped.
+
+When `CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK` is enabled, the host must
+provide an enumeration callback that accepts devices. The firmware supplies this
+callback; otherwise ESP-IDF 5.5 can cancel enumeration even when the root port
+reports `connected=1`. Periodic logs show both the enumerated device count and
+the root-port connection state to distinguish these cases.
 
 ## Configuration
 

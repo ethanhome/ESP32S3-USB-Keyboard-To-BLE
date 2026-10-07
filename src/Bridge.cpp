@@ -8,16 +8,20 @@ Preferences Bridge::_preferences;
 
 void Bridge::begin() {
   // 1. Load saved slot
-  _preferences.begin("usb-ble", true);
+  _preferences.begin("usb-ble", false);
   _currentSlot = _preferences.getUChar("slot", 0);
+  bool restoreBonds = _preferences.getBool("restore_bonds", false);
   if (_currentSlot >= NUM_DEVICE_SLOTS)
     _currentSlot = 0;
-  _preferences.end();
-
   Serial.printf("[Config] Starting on device slot %d\n", _currentSlot + 1);
 
-  // 2. Load bonds for this slot
-  NVSUtils::loadSlotBonds(_currentSlot);
+  // Normal reboots retain the bonds NimBLE already persisted. Restore a slot
+  // backup only after a deliberate slot change, before starting BLE.
+  if (restoreBonds) {
+    NVSUtils::loadSlotBonds(_currentSlot);
+    _preferences.putBool("restore_bonds", false);
+  }
+  _preferences.end();
 
   // 3. Init BLE
   const char *deviceNames[NUM_DEVICE_SLOTS] = {DEVICE_NAME_1, DEVICE_NAME_2,
@@ -36,6 +40,7 @@ void Bridge::loop() {
     bool connected = _bleManager.isConnected();
     Serial.printf("[Status] Slot %d | BLE: %s\n", _currentSlot + 1,
                   connected ? "CONNECTED" : "waiting for pairing...");
+    USBManager::logStatus();
   }
 }
 
@@ -65,6 +70,7 @@ void Bridge::switchToSlot(uint8_t slot) {
   // 2. Save new slot index
   _preferences.begin("usb-ble", false);
   _preferences.putUChar("slot", slot);
+  _preferences.putBool("restore_bonds", true);
   _preferences.end();
 
   // 3. LED feedback
