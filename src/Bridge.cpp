@@ -34,14 +34,8 @@ void Bridge::begin() {
 }
 
 void Bridge::loop() {
-  static unsigned long lastStatus = 0;
-  if (millis() - lastStatus > 5000) {
-    lastStatus = millis();
-    bool connected = _bleManager.isConnected();
-    Serial.printf("[Status] Slot %d | BLE: %s\n", _currentSlot + 1,
-                  connected ? "CONNECTED" : "waiting for pairing...");
-    USBManager::logStatus();
-  }
+  // USB and BLE run in background tasks. Keep idle operation silent so UART
+  // status logs do not blink the board's TX LED every five seconds.
 }
 
 void Bridge::switchToSlot(uint8_t slot) {

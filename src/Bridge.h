@@ -21,7 +21,7 @@ public:
   static void begin();
 
   /**
-   * @brief main loop for status reporting.
+   * @brief Main loop hook; USB and BLE are handled by background tasks.
    */
   static void loop();
 

@@ -141,8 +141,9 @@ interfaces are forwarded; mouse and vendor-specific/NKRO interfaces are skipped.
 When `CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK` is enabled, the host must
 provide an enumeration callback that accepts devices. The firmware supplies this
 callback; otherwise ESP-IDF 5.5 can cancel enumeration even when the root port
-reports `connected=1`. Periodic logs show both the enumerated device count and
-the root-port connection state to distinguish these cases.
+reports `connected=1`. Five-second status logging is disabled to avoid periodic
+TX LED flashes while idle. Startup, keyboard, connection, and error logs remain
+available; `USBManager::logStatus()` is retained for additional diagnostics.
 
 ## Configuration
 
