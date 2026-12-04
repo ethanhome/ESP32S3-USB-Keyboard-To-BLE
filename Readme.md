@@ -18,6 +18,7 @@ Plug a USB keyboard into ESP32-S3's USB-C port and it becomes a Bluetooth keyboa
 
 - **Native USB Host** - Uses ESP32-S3's hardware USB-OTG (no software emulation)
 - **Multi-Device Support** - Switch between 3 paired devices with a key combo
+- **Monitor Switching** - Tells the computer being left where the keyboard is going, so [monctl](https://github.com/ethanhome/monctl) can switch a shared monitor too
 - **Low Latency** - Direct HID report forwarding
 - **Universal Compatibility** - Works with Windows, macOS, Linux, iOS, Android, Smart TVs
 
@@ -37,6 +38,36 @@ You can pair with up to **3 different devices** (e.g., PC, Laptop, Tablet) and s
 3. Switch back and forth using the key combos. Each switch restarts the ESP32-S3, so allow time for Bluetooth to reconnect.
 4. The active slot is **saved** and restored on reboot.
 5. The **LED** on GPIO 2 blinks to indicate the current slot (1, 2, or 3 blinks).
+
+### Switching a Shared Monitor Too
+
+If the computers share one monitor, a single `Scroll Lock + number` can move both
+the keyboard and the screen. Install the [monctl](https://github.com/ethanhome/monctl)
+desktop app (v0.7.0 or later) on each computer and follow "Switching with the
+keyboard" in its README. The firmware needs no configuration, but a board flashed
+before this feature was added must be rebuilt and flashed again. Adding this
+feature does not require pairing the computers again.
+
+Before leaving the current computer, the firmware sends it a **signal key** that
+names the slot it is switching to:
+
+| Target slot | Signal key | HID keyboard usage |
+|-------------|------------|--------------------|
+| 1 | F16 | `0x6B` |
+| 2 | F17 | `0x6C` |
+| 3 | F18 | `0x6D` |
+
+- The firmware sends these keys by itself. You only press `Scroll Lock + 1/2/3`;
+  your keyboard does not need F16-F18 keys.
+- The key is sent without modifiers, held for about 30 ms, then released together
+  with every other key. The restart follows at least 500 ms later.
+- No signal key is sent when you press the number of the slot you are already on.
+- The signal is sent once and is not confirmed. If no computer is connected or
+  monctl is not running, the keyboard still switches and the monitor stays as it is.
+- The signal names a slot, not a monitor input. Which input belongs to which slot
+  is configured in monctl.
+- There are **3 slots**, and monctl expects exactly these 3 keys. Changing the
+  number of slots or the signal keys requires changing both projects.
 
 ## USB Keyboard Power
 
@@ -117,7 +148,7 @@ Some boards have solder pads to enable 5V on USB-C. Check your board's schematic
 ### 1. Clone and Build
 
 ```bash
-git clone https://github.com/KoStard/ESP32S3-USB-Keyboard-To-BLE
+git clone https://github.com/ethanhome/ESP32S3-USB-Keyboard-To-BLE
 cd ESP32S3-USB-Keyboard-To-BLE
 
 # Build with PlatformIO
