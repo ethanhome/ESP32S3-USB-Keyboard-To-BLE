@@ -2,6 +2,14 @@
 #include "NVSUtils.h"
 #include <hid_usage_keyboard.h>
 
+namespace {
+// Signal key for target slot 1; slots 2 and 3 use F17 and F18. monctl listens
+// for the same keys, so change both together. F14/F15 are unusable because
+// macOS treats them as brightness keys.
+constexpr uint8_t SIGNAL_FIRST_KEY = HID_KEY_F16;
+constexpr uint32_t SIGNAL_PRESS_MS = 30;
+} // namespace
+
 uint8_t Bridge::_currentSlot = 0;
 BLEManager Bridge::_bleManager;
 Preferences Bridge::_preferences;
@@ -92,14 +100,14 @@ void Bridge::switchToSlot(uint8_t slot) {
 
 void Bridge::sendSwitchSignal(uint8_t slot) {
   const uint8_t press[6] = {
-      static_cast<uint8_t>(SWITCH_SIGNAL_FIRST_KEY + slot)};
+      static_cast<uint8_t>(SIGNAL_FIRST_KEY + slot)};
   const uint8_t release[6] = {0};
 
   // Best effort: a missing connection or failed notification must never stop
   // the switch. The empty report also releases keys forwarded earlier, such as
   // Scroll Lock, so nothing stays held on the computer being left.
   _bleManager.sendKeyboardReport(press, 0);
-  delay(SWITCH_SIGNAL_PRESS_MS);
+  delay(SIGNAL_PRESS_MS);
   _bleManager.sendKeyboardReport(release, 0);
 }
 
