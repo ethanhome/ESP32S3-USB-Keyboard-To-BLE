@@ -40,6 +40,12 @@ private:
   /** @brief Callback for processing USB keyboard reports. */
   static void onKeyboardReport(const uint8_t *data, size_t length);
 
+  /**
+   * @brief Sends the signal key for the target slot to the connected computer.
+   * @param slot Target slot index (0-based).
+   */
+  static void sendSwitchSignal(uint8_t slot);
+
   /** @brief Checks if the current keyboard input matches the device switch
    * combo. */
   static bool checkDeviceSwitchCombo(const uint8_t *keys);

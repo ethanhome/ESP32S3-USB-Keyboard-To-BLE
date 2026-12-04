@@ -30,6 +30,16 @@
 #define ENABLE_DEVICE_SWITCHING true
 
 /**
+ * @brief HID usage of the signal key for slot 1 (F16); slots 2 and 3 use F17
+ * and F18. monctl listens for the same keys, so change both together. F14/F15
+ * are unusable because macOS treats them as brightness keys.
+ */
+#define SWITCH_SIGNAL_FIRST_KEY 0x6B
+
+/** @brief How long the signal key is held before it is released */
+#define SWITCH_SIGNAL_PRESS_MS 30
+
+/**
  * @brief LED feedback pin (blinks to show current slot)
  * Set to -1 to disable, or use your board's built-in LED pin
  */

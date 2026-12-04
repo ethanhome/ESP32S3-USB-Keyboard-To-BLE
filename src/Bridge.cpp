@@ -58,16 +58,20 @@ void Bridge::switchToSlot(uint8_t slot) {
   Serial.printf("[BLE] Switching from slot %d to slot %d\n", _currentSlot + 1,
                 slot + 1);
 
-  // 1. Save current BLE bonds
+  // 1. Tell the current computer where the keyboard is going. This comes first
+  // so the notification has the rest of this function to reach the host.
+  sendSwitchSignal(slot);
+
+  // 2. Save current BLE bonds
   NVSUtils::saveSlotBonds(_currentSlot);
 
-  // 2. Save new slot index
+  // 3. Save new slot index
   _preferences.begin("usb-ble", false);
   _preferences.putUChar("slot", slot);
   _preferences.putBool("restore_bonds", true);
   _preferences.end();
 
-  // 3. LED feedback
+  // 4. LED feedback
   if (LED_FEEDBACK_PIN >= 0) {
     for (int i = 0; i <= slot; i++) {
       digitalWrite(LED_FEEDBACK_PIN, HIGH);
@@ -77,12 +81,26 @@ void Bridge::switchToSlot(uint8_t slot) {
     }
   }
 
-  // 4. Cleanup USB
+  // 5. Cleanup USB
   usb_host_device_free_all();
 
   Serial.println("[System] Restarting to apply new slot settings...");
+  // Also gives the current computer time to receive the switch signal.
   delay(500);
   ESP.restart();
+}
+
+void Bridge::sendSwitchSignal(uint8_t slot) {
+  const uint8_t press[6] = {
+      static_cast<uint8_t>(SWITCH_SIGNAL_FIRST_KEY + slot)};
+  const uint8_t release[6] = {0};
+
+  // Best effort: a missing connection or failed notification must never stop
+  // the switch. The empty report also releases keys forwarded earlier, such as
+  // Scroll Lock, so nothing stays held on the computer being left.
+  _bleManager.sendKeyboardReport(press, 0);
+  delay(SWITCH_SIGNAL_PRESS_MS);
+  _bleManager.sendKeyboardReport(release, 0);
 }
 
 void Bridge::onKeyboardReport(const uint8_t *data, size_t length) {
