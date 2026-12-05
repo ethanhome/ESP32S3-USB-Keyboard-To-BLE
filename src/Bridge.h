@@ -46,6 +46,18 @@ private:
    */
   static void sendSwitchSignal(uint8_t slot);
 
+  /**
+   * @brief Reads serial input and runs complete "switch N" lines, which press
+   * Scroll Lock + N as if typed on the keyboard. Used by the hardware self-test.
+   */
+  static void pollSerialCommand();
+
+  /**
+   * @brief Feeds a Scroll Lock + N press and release through the keyboard path.
+   * @param slot Target slot number (1-based).
+   */
+  static void pressSwitchCombo(uint8_t slot);
+
   /** @brief Checks if the current keyboard input matches the device switch
    * combo. */
   static bool checkDeviceSwitchCombo(const uint8_t *keys);

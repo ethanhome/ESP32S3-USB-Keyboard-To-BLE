@@ -1,5 +1,6 @@
 #include "Bridge.h"
 #include "NVSUtils.h"
+#include <SerialCommand.h>
 #include <hid_usage_keyboard.h>
 
 namespace {
@@ -8,6 +9,8 @@ namespace {
 // macOS treats them as brightness keys.
 constexpr uint8_t SIGNAL_FIRST_KEY = HID_KEY_F16;
 constexpr uint32_t SIGNAL_PRESS_MS = 30;
+// Longest serial line kept; longer lines are rejected as unknown commands.
+constexpr size_t SERIAL_LINE_MAX = 32;
 } // namespace
 
 uint8_t Bridge::_currentSlot = 0;
@@ -44,6 +47,56 @@ void Bridge::begin() {
 void Bridge::loop() {
   // USB and BLE run in background tasks. Keep idle operation silent so UART
   // status logs do not blink the board's TX LED every five seconds.
+  pollSerialCommand();
+}
+
+void Bridge::pollSerialCommand() {
+  static char line[SERIAL_LINE_MAX + 1];
+  static size_t length = 0;
+  static bool tooLong = false;
+
+  while (Serial.available() > 0) {
+    const char c = static_cast<char>(Serial.read());
+    if (c != '\n') {
+      if (length < SERIAL_LINE_MAX)
+        line[length++] = c;
+      else
+        tooLong = true;
+      continue;
+    }
+
+    line[length] = '\0';
+    const SerialCommand cmd = tooLong ? SerialCommand{SerialCommand::Unknown, 0}
+                                      : parseSerialCommand(line);
+    length = 0;
+    tooLong = false;
+
+    switch (cmd.type) {
+    case SerialCommand::Switch:
+      Serial.printf("[Serial] switch %d\n", cmd.slot);
+      pressSwitchCombo(cmd.slot);
+      break;
+    case SerialCommand::Unknown:
+      Serial.println("[Serial] unknown command");
+      break;
+    case SerialCommand::Blank:
+      break;
+    }
+  }
+}
+
+void Bridge::pressSwitchCombo(uint8_t slot) {
+  // Feed the same reports a real keyboard sends for Scroll Lock + N, so the
+  // serial path exercises combo detection as well as the switch itself.
+  hid_keyboard_input_report_boot_t report = {};
+  report.key[0] = HID_KEY_SCROLL_LOCK;
+  report.key[1] = HID_KEY_1 + slot - 1;
+  onKeyboardReport(reinterpret_cast<const uint8_t *>(&report), sizeof(report));
+
+  // Only reached when no restart happened, e.g. already on this slot.
+  const hid_keyboard_input_report_boot_t release = {};
+  onKeyboardReport(reinterpret_cast<const uint8_t *>(&release),
+                   sizeof(release));
 }
 
 void Bridge::switchToSlot(uint8_t slot) {
