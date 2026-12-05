@@ -45,7 +45,7 @@ void Bridge::begin() {
 }
 
 void Bridge::loop() {
-  // USB and BLE run in background tasks. Keep idle operation silent so UART
+  // USB and BLE run in background tasks. Idle operation stays silent so UART
   // status logs do not blink the board's TX LED every five seconds.
   pollSerialCommand();
 }
@@ -73,6 +73,12 @@ void Bridge::pollSerialCommand() {
 
     switch (cmd.type) {
     case SerialCommand::Switch:
+      // Without switching the combo would be forwarded as real keys, and the
+      // serial port must never type on the computer.
+      if (!ENABLE_DEVICE_SWITCHING) {
+        Serial.println("[Serial] unknown command");
+        break;
+      }
       Serial.printf("[Serial] switch %d\n", cmd.slot);
       pressSwitchCombo(cmd.slot);
       break;
@@ -88,6 +94,9 @@ void Bridge::pollSerialCommand() {
 void Bridge::pressSwitchCombo(uint8_t slot) {
   // Feed the same reports a real keyboard sends for Scroll Lock + N, so the
   // serial path exercises combo detection as well as the switch itself.
+  // This runs on the loop task while USB reports arrive on the USB host task;
+  // nothing serialises the two, which is acceptable for a test path used
+  // while nobody types.
   hid_keyboard_input_report_boot_t report = {};
   report.key[0] = HID_KEY_SCROLL_LOCK;
   report.key[1] = HID_KEY_1 + slot - 1;

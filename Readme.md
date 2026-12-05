@@ -80,8 +80,9 @@ switch 1
 `switch N` (N = 1-3) behaves exactly like pressing `Scroll Lock + N` on the
 keyboard, including the signal key and the restart. The firmware echoes
 `[Serial] switch N` before acting and answers anything else with
-`[Serial] unknown command`. There are no other commands; the serial port cannot
-type arbitrary keys.
+`[Serial] unknown command`; blank lines are ignored. There are no other
+commands, and the serial port cannot type arbitrary keys: with
+`ENABLE_DEVICE_SWITCHING` off, `switch N` is refused as an unknown command too.
 
 Opening the port may reset the board, depending on the host's serial driver, so
 keep it open for a whole test run.
