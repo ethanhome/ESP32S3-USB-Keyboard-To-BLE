@@ -69,6 +69,26 @@ names the slot it is switching to:
 - There are **3 slots**, and monctl expects exactly these 3 keys. Changing the
   number of slots or the signal keys requires changing both projects.
 
+### Switching from the Serial Port
+
+For automated testing, the UART port (115200 baud) accepts one command per line:
+
+```
+switch 1
+```
+
+`switch N` (N = 1-3) behaves exactly like pressing `Scroll Lock + N` on the
+keyboard, including the signal key and the restart. The firmware echoes
+`[Serial] switch N` before acting and answers anything else with
+`[Serial] unknown command`; blank lines are ignored. There are no other
+commands, and the serial port cannot type arbitrary keys: with
+`ENABLE_DEVICE_SWITCHING` off, `switch N` is refused as an unknown command too.
+
+Opening the port may reset the board, depending on the host's serial driver, so
+keep it open for a whole test run.
+
+Unit tests for the command parser run on the host: `pio test -e native`.
+
 ## USB Keyboard Power
 
 **The USB-C port on most ESP32-S3 boards does NOT output 5V!**
