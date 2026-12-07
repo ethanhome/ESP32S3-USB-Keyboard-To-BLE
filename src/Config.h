@@ -29,6 +29,9 @@
 /** @brief Key combo for device switching: Scroll Lock + number key */
 #define ENABLE_DEVICE_SWITCHING true
 
+/** @brief Key combo for Keyboard Lock: Scroll Lock + L locks and unlocks */
+#define ENABLE_KEYBOARD_LOCK true
+
 /**
  * @brief LED feedback pin (blinks to show current slot)
  * Set to -1 to disable, or use your board's built-in LED pin

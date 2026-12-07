@@ -11,7 +11,10 @@
 #include "Config.h"
 #include "USBManager.h"
 #include <Arduino.h>
+#include <KeyboardLock.h>
+#include <LedPattern.h>
 #include <Preferences.h>
+#include <atomic>
 
 class Bridge {
 public:
@@ -36,6 +39,11 @@ private:
   static uint8_t _currentSlot;
   static BLEManager _bleManager;
   static Preferences _preferences;
+  static KeyboardLock _keyboardLock;
+  static LedPattern _ledPattern;
+  static bool _ledOn;
+  /** @brief LedPattern::Kind requested by the USB task, or -1 for none. */
+  static std::atomic<int> _pendingLed;
 
   /** @brief Callback for processing USB keyboard reports. */
   static void onKeyboardReport(const uint8_t *data, size_t length);
@@ -57,6 +65,15 @@ private:
    * @param slot Target slot number (1-based).
    */
   static void pressSwitchCombo(uint8_t slot);
+
+  /**
+   * @brief Applies Keyboard Lock to a report.
+   * @return true if the report must not be processed further.
+   */
+  static bool applyKeyboardLock(const uint8_t *keys, uint8_t modifiers);
+
+  /** @brief Drives the LED from the current lock feedback pattern. */
+  static void updateLed();
 
   /** @brief Checks if the current keyboard input matches the device switch
    * combo. */
