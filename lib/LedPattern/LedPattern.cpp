@@ -29,14 +29,17 @@ void LedPattern::play(Kind kind, uint32_t nowMs) {
   _startMs = nowMs;
 }
 
-bool LedPattern::isPlaying(uint32_t nowMs) const {
+bool LedPattern::isPlaying(uint32_t nowMs) {
   if (!_playing)
     return false;
   const Shape shape = shapeOf(_kind);
-  return nowMs - _startMs < (shape.onMs + shape.offMs) * shape.pulses;
+  // Forget a finished pattern, or it would replay once millis() wraps.
+  if (nowMs - _startMs >= uint32_t(shape.onMs + shape.offMs) * shape.pulses)
+    _playing = false;
+  return _playing;
 }
 
-bool LedPattern::isOn(uint32_t nowMs) const {
+bool LedPattern::isOn(uint32_t nowMs) {
   if (!isPlaying(nowMs))
     return false;
   const Shape shape = shapeOf(_kind);

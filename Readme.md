@@ -100,13 +100,17 @@ on it without typing anything. Press it again to unlock.
   slots either.
 - Locking releases every key on the computer, so nothing stays held down.
 - The combo must be exactly Scroll Lock and L, in either order, with no other
-  key or modifier held. Mashing many keys at once does not unlock.
+  key or modifier held. Mashing many keys at once does not unlock, and neither
+  does letting go of extra keys until only Scroll Lock and L remain.
+- After unlocking, keys stay blocked until both Scroll Lock and L are released,
+  so neither reaches the computer.
 - The LED on GPIO 2 shows the state: on for 1 second when locking, two quick
   flashes when unlocking, and one short flash for every key pressed while
   locked.
 - The lock is not saved. A restart or power loss unlocks the keyboard.
-- Pressing Scroll Lock still reaches the computer before L is pressed, as with
-  slot switching, so the computer's Scroll Lock state toggles.
+- When locking, the first key of the combo still reaches the computer before
+  the second is pressed: Scroll Lock toggles the computer's Scroll Lock state
+  (as with slot switching), and pressing L first types an "l".
 - Set `ENABLE_KEYBOARD_LOCK` to `false` in `src/Config.h` to turn the feature off.
 
 ## USB Keyboard Power

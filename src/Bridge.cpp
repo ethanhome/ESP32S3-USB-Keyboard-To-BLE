@@ -225,6 +225,17 @@ void Bridge::onKeyboardReport(const uint8_t *data, size_t length) {
   _bleManager.sendKeyboardReport(kb_report->key, kb_report->modifier.val);
 }
 
+void Bridge::requestLed(LedPattern::Kind kind) {
+  // A key flash must not overwrite a lock or unlock request the loop has not
+  // picked up yet, or the 1 s lock light would turn into a 50 ms flash.
+  if (kind == LedPattern::KeyPress) {
+    int none = -1;
+    _pendingLed.compare_exchange_strong(none, kind);
+  } else {
+    _pendingLed = kind;
+  }
+}
+
 bool Bridge::applyKeyboardLock(const uint8_t *keys, uint8_t modifiers) {
   if (!ENABLE_KEYBOARD_LOCK)
     return false;
@@ -238,15 +249,15 @@ bool Bridge::applyKeyboardLock(const uint8_t *keys, uint8_t modifiers) {
     const uint8_t release[6] = {0};
     _bleManager.sendKeyboardReport(release, 0);
     Serial.println("[Lock] Keyboard locked");
-    _pendingLed = LedPattern::Locked;
+    requestLed(LedPattern::Locked);
     return true;
   }
   case KeyboardLock::Unlock:
     Serial.println("[Lock] Keyboard unlocked");
-    _pendingLed = LedPattern::Unlocked;
+    requestLed(LedPattern::Unlocked);
     return true;
   case KeyboardLock::BlockAndFlash:
-    _pendingLed = LedPattern::KeyPress;
+    requestLed(LedPattern::KeyPress);
     return true;
   case KeyboardLock::Block:
     return true;

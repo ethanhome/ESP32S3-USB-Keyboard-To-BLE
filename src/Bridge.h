@@ -72,6 +72,9 @@ private:
    */
   static bool applyKeyboardLock(const uint8_t *keys, uint8_t modifiers);
 
+  /** @brief Asks the loop task to play an LED pattern (USB task safe). */
+  static void requestLed(LedPattern::Kind kind);
+
   /** @brief Drives the LED from the current lock feedback pattern. */
   static void updateLed();
 

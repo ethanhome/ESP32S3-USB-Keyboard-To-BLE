@@ -45,11 +45,19 @@ void test_pattern_in_progress_is_not_interrupted() {
   TEST_ASSERT_FALSE(led.isOn(1150));
 }
 
+void test_finished_pattern_stays_off_when_the_clock_wraps() {
+  led.play(LedPattern::KeyPress, 0);
+  TEST_ASSERT_FALSE(led.isOn(100));
+  // millis() wraps after ~49.7 days and comes back round to small values.
+  TEST_ASSERT_FALSE(led.isOn(10));
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_locked_lights_for_one_second);
   RUN_TEST(test_unlocked_blinks_twice);
   RUN_TEST(test_key_press_flashes_briefly);
   RUN_TEST(test_pattern_in_progress_is_not_interrupted);
+  RUN_TEST(test_finished_pattern_stays_off_when_the_clock_wraps);
   return UNITY_END();
 }
