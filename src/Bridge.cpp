@@ -16,6 +16,10 @@ constexpr size_t SERIAL_LINE_MAX = 32;
 uint8_t Bridge::_currentSlot = 0;
 BLEManager Bridge::_bleManager;
 Preferences Bridge::_preferences;
+KeyboardLock Bridge::_keyboardLock;
+LedPattern Bridge::_ledPattern;
+bool Bridge::_ledOn = false;
+std::atomic<int> Bridge::_pendingLed{-1};
 
 void Bridge::begin() {
   // 1. Load saved slot
@@ -48,6 +52,24 @@ void Bridge::loop() {
   // USB and BLE run in background tasks. Idle operation stays silent so UART
   // status logs do not blink the board's TX LED every five seconds.
   pollSerialCommand();
+  updateLed();
+}
+
+void Bridge::updateLed() {
+  if (LED_FEEDBACK_PIN < 0)
+    return;
+  // Patterns are requested from the USB task but played here, so LedPattern
+  // only ever runs on the loop task.
+  const int pending = _pendingLed.exchange(-1);
+  if (pending >= 0)
+    _ledPattern.play(static_cast<LedPattern::Kind>(pending), millis());
+
+  // Write only on change, so the blocking slot switch blinks are left alone.
+  const bool on = _ledPattern.isOn(millis());
+  if (on != _ledOn) {
+    digitalWrite(LED_FEEDBACK_PIN, on ? HIGH : LOW);
+    _ledOn = on;
+  }
 }
 
 void Bridge::pollSerialCommand() {
@@ -77,6 +99,11 @@ void Bridge::pollSerialCommand() {
       // serial port must never type on the computer.
       if (!ENABLE_DEVICE_SWITCHING) {
         Serial.println("[Serial] unknown command");
+        break;
+      }
+      // A locked keyboard ignores the switch combo, so say why nothing happens.
+      if (ENABLE_KEYBOARD_LOCK && _keyboardLock.isLocked()) {
+        Serial.println("[Serial] keyboard locked");
         break;
       }
       Serial.printf("[Serial] switch %d\n", cmd.slot);
@@ -180,6 +207,9 @@ void Bridge::onKeyboardReport(const uint8_t *data, size_t length) {
   hid_keyboard_input_report_boot_t *kb_report =
       (hid_keyboard_input_report_boot_t *)data;
 
+  if (applyKeyboardLock(kb_report->key, kb_report->modifier.val))
+    return;
+
   // Check for device switching combo
   if (checkDeviceSwitchCombo(kb_report->key)) {
     return;
@@ -193,6 +223,46 @@ void Bridge::onKeyboardReport(const uint8_t *data, size_t length) {
 
   // Forward to BLE
   _bleManager.sendKeyboardReport(kb_report->key, kb_report->modifier.val);
+}
+
+void Bridge::requestLed(LedPattern::Kind kind) {
+  // A key flash must not overwrite a lock or unlock request the loop has not
+  // picked up yet, or the 1 s lock light would turn into a 50 ms flash.
+  if (kind == LedPattern::KeyPress) {
+    int none = -1;
+    _pendingLed.compare_exchange_strong(none, kind);
+  } else {
+    _pendingLed = kind;
+  }
+}
+
+bool Bridge::applyKeyboardLock(const uint8_t *keys, uint8_t modifiers) {
+  if (!ENABLE_KEYBOARD_LOCK)
+    return false;
+
+  switch (_keyboardLock.onReport(keys, modifiers)) {
+  case KeyboardLock::Forward:
+    return false;
+  case KeyboardLock::Lock: {
+    // Keys forwarded before the combo, such as Scroll Lock or a held Shift,
+    // would otherwise stay down on the computer for the whole lock.
+    const uint8_t release[6] = {0};
+    _bleManager.sendKeyboardReport(release, 0);
+    Serial.println("[Lock] Keyboard locked");
+    requestLed(LedPattern::Locked);
+    return true;
+  }
+  case KeyboardLock::Unlock:
+    Serial.println("[Lock] Keyboard unlocked");
+    requestLed(LedPattern::Unlocked);
+    return true;
+  case KeyboardLock::BlockAndFlash:
+    requestLed(LedPattern::KeyPress);
+    return true;
+  case KeyboardLock::Block:
+    return true;
+  }
+  return true;
 }
 
 bool Bridge::checkDeviceSwitchCombo(const uint8_t *keys) {
