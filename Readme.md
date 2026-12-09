@@ -47,6 +47,13 @@ wheel all work.
   The fake mouse interface some keyboards expose (Cherry keyboards send empty
   reports on it) is skipped: a mouse interface is never opened on a USB device
   that also has a boot keyboard interface.
+- Fast movement is not lost: reports are merged before going out over
+  Bluetooth, and movement past what one report can carry follows in the next
+  ones. Every button press and release still goes out on its own, so quick
+  clicks and double clicks all arrive.
+- Two mice on the hub both work: a button held on either counts as held, and
+  their movement adds up. Unplugging a mouse while holding one of its buttons
+  releases that button on the computer.
 - The serial log prints one line when a mouse starts working
   (`[USB] Mouse input started`) and one when it is unplugged, never per report.
 - Input Lock does not block the mouse yet.
@@ -129,14 +136,18 @@ inject off
 
 - `inject on` prints a `!!! INJECT ON` warning line. Injection is off after
   every restart, after `inject off`, and after 30 minutes without an `inject on`
-  or accepted `key` or `mouse` command. Turning it off releases keys and mouse
-  buttons an injected report left held.
+  or accepted `key` or `mouse` command. Turning it off releases keys an
+  injected report left held, and every injected mouse goes away, which
+  releases its buttons.
 - `key MM K1 K2 K3 K4 K5 K6` feeds one keyboard boot report: the modifier byte
   and six key codes, each exactly two hex digits separated by single spaces.
   The example above presses Shift+H, then releases everything.
 - `mouse BB XX YY WW` feeds one mouse report in the same format: the button
   byte (button 1 in bit 0), then X, Y and wheel as signed bytes in two's
   complement (`F6` is -10). The example moves 10 right and 10 up.
+- `mouseN BB XX YY WW` (N = 1-9) does the same as injected mouse N, so two
+  mice can be tested at once; plain `mouse` is mouse 1. `mouse gone` or
+  `mouseN gone` acts as if that mouse were unplugged.
 - Injected reports take the same path as reports from the USB keyboard or
   mouse, so Input Lock, the Lock Combo and the Switch Combo all apply to
   injected keys; while locked no injected key reaches the computer.

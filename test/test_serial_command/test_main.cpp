@@ -76,6 +76,26 @@ void test_mouse_command_carries_a_mouse_report() {
   TEST_ASSERT_EQUAL_INT8(5, cmd.x);
   TEST_ASSERT_EQUAL_INT8(-5, cmd.y);
   TEST_ASSERT_EQUAL_INT8(-127, cmd.wheel);
+  TEST_ASSERT_EQUAL_UINT8(1, cmd.mouse);
+}
+
+void test_numbered_mouse_command_names_its_mouse() {
+  SerialCommand cmd = parseSerialCommand("mouse2 02 00 01 00");
+  TEST_ASSERT_EQUAL(SerialCommand::Mouse, cmd.type);
+  TEST_ASSERT_EQUAL_UINT8(2, cmd.mouse);
+  TEST_ASSERT_EQUAL_HEX8(0x02, cmd.buttons);
+  TEST_ASSERT_EQUAL_INT8(1, cmd.y);
+  TEST_ASSERT_EQUAL_UINT8(1, parseSerialCommand("mouse1 00 00 00 00").mouse);
+  TEST_ASSERT_EQUAL_UINT8(9, parseSerialCommand("mouse9 00 00 00 00").mouse);
+}
+
+void test_mouse_gone_command_names_the_mouse_that_went_away() {
+  SerialCommand cmd = parseSerialCommand("mouse gone\r");
+  TEST_ASSERT_EQUAL(SerialCommand::MouseGone, cmd.type);
+  TEST_ASSERT_EQUAL_UINT8(1, cmd.mouse);
+  cmd = parseSerialCommand("mouse3 gone");
+  TEST_ASSERT_EQUAL(SerialCommand::MouseGone, cmd.type);
+  TEST_ASSERT_EQUAL_UINT8(3, cmd.mouse);
 }
 
 void test_malformed_mouse_command_is_not_a_command() {
@@ -85,6 +105,12 @@ void test_malformed_mouse_command_is_not_a_command() {
   assertUnknown("mouse 01 5 FB 81");  // one digit
   assertUnknown("mouse 01 05 FG 81"); // not hex
   assertUnknown("Mouse 01 05 FB 81");
+  assertUnknown("mouse0 01 05 FB 81");  // mice are numbered from 1
+  assertUnknown("mouse10 01 05 FB 81");
+  assertUnknown("mousex 01 05 FB 81");
+  assertUnknown("mouse gone 1");
+  assertUnknown("mouse0 gone");
+  assertUnknown("mouse  gone");
 }
 
 int main() {
@@ -97,6 +123,8 @@ int main() {
   RUN_TEST(test_key_command_carries_a_boot_report);
   RUN_TEST(test_malformed_key_command_is_not_a_command);
   RUN_TEST(test_mouse_command_carries_a_mouse_report);
+  RUN_TEST(test_numbered_mouse_command_names_its_mouse);
+  RUN_TEST(test_mouse_gone_command_names_the_mouse_that_went_away);
   RUN_TEST(test_malformed_mouse_command_is_not_a_command);
   return UNITY_END();
 }

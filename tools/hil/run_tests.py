@@ -118,10 +118,25 @@ class Board:
         self.send("key " + " ".join(f"{b:02X}" for b in [modifiers] + codes))
         self.expect(r"^\[Serial\] key ")
 
-    def mouse(self, buttons=0, x=0, y=0, wheel=0):
-        """Injects one mouse report; x, y and wheel are signed."""
-        self.send("mouse " + " ".join(f"{b & 0xFF:02X}" for b in [buttons, x, y, wheel]))
-        self.expect(r"^\[Serial\] mouse ")
+    def mouse(self, buttons=0, x=0, y=0, wheel=0, mouse=1):
+        """Injects one report from injected mouse `mouse`; x, y and wheel are
+        signed."""
+        self.send(f"mouse{mouse} " + " ".join(f"{b & 0xFF:02X}"
+                                              for b in [buttons, x, y, wheel]))
+        self.expect(rf"^\[Serial\] mouse{mouse} ")
+
+    def mouse_burst(self, count, x=0, y=0):
+        """Injects `count` movement reports back to back, without waiting for
+        each echo, so several land between two merged reports."""
+        line = "mouse " + " ".join(f"{b & 0xFF:02X}" for b in [0, x, y, 0]) + "\n"
+        print(f"  > {line.strip()} (x{count})")
+        self.port.write(line.encode() * count)
+        for _ in range(count):
+            self.expect(r"^\[Serial\] mouse1 ")
+
+    def mouse_gone(self, mouse=1):
+        self.send(f"mouse{mouse} gone")
+        self.expect(rf"^\[Serial\] mouse{mouse} gone")
 
     def close(self):
         self.port.close()
@@ -185,6 +200,22 @@ class Observer:
                 changes.append(("button", event["button"], event["down"]))
             elif kind == "move":
                 changes.append(("move", event["axis"], event["value"]))
+
+    def collect(self, quiet=QUIET_S, timeout=10.0):
+        """Collects input changes until none arrive for `quiet` seconds."""
+        changes = []
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                event = self.events.get(timeout=quiet)
+            except queue.Empty:
+                break
+            if event["event"] == "move":
+                changes.append(("move", event["axis"], event["value"]))
+            elif event["event"] in ("key", "button"):
+                changes.append((event["event"], event.get("usage", event.get("button")),
+                                event["down"]))
+        return changes
 
     def close(self):
         self.process.terminate()
@@ -301,6 +332,34 @@ def test_mouse_reports_arrive(board, mac):
     check(mac, "button press", [button(5, True)])
     board.mouse(0)
     check(mac, "button release", [button(5, False)])
+
+
+def test_fast_movement_is_not_lost(board, mac):
+    # More movement per report than fits once merged, injected faster than
+    # the loop sends, so merging has to carry the rest over.
+    for step, label in ((100, "out"), (-100, "back")):
+        board.mouse_burst(40, x=step, y=-step)
+        changes = mac.collect()
+        others = [c for c in changes if c[0] != "move" or c[1] not in ("x", "y")]
+        total_x = sum(c[2] for c in changes if c[:2] == ("move", "x"))
+        total_y = sum(c[2] for c in changes if c[:2] == ("move", "y"))
+        if (total_x, total_y) != (40 * step, -40 * step) or others:
+            raise Failure(f"burst {label}: expected x {40 * step:+d}, y {-40 * step:+d}, "
+                          f"observed x {total_x:+d}, y {total_y:+d}"
+                          + (f" and {fmt(others)}" if others else ""))
+        print(f"  {label}: x {total_x:+d}, y {total_y:+d} in "
+              f"{sum(1 for c in changes if c[:2] == ('move', 'x'))} reports")
+
+
+def test_gone_mouse_releases_its_buttons(board, mac):
+    board.mouse(BUTTON_5, mouse=1)
+    check(mac, "mouse 1 press", [button(5, True)])
+    board.mouse(BUTTON_5, mouse=2)
+    check(mac, "mouse 2 press while mouse 1 holds", [])
+    board.mouse_gone(2)
+    check(mac, "mouse 2 gone while mouse 1 holds", [])
+    board.mouse_gone(1)
+    check(mac, "mouse 1 gone", [button(5, False)])
 
 
 def test_usb_interfaces(board, mac):
@@ -420,6 +479,8 @@ def main():
         if not args.skip_usb:
             tests.insert(0, test_usb_interfaces)
         injected = [test_plain_keys_arrive, test_mouse_reports_arrive,
+                    test_fast_movement_is_not_lost,
+                    test_gone_mouse_releases_its_buttons,
                     test_input_lock_blocks_injection,
                     test_inject_off_releases_held_keys]
         if not args.skip_switch:

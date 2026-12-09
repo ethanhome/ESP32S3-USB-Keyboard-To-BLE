@@ -10,9 +10,24 @@ constexpr uint8_t SIGNAL_FIRST_KEY = HID_KEY_F16;
 constexpr uint32_t SIGNAL_PRESS_MS = 30;
 // Longest serial line kept; longer lines are rejected as unknown commands.
 constexpr size_t SERIAL_LINE_MAX = 32;
-// Mouse id for injected reports; real mice have a USB address of at most 127
-// in the high byte, so this never collides with one.
-constexpr MouseId INJECTED_MOUSE = 0xFFFF;
+// Injected mouse N has id 0xFF00 + N; real mice have a USB address of at most
+// 127 in the high byte, so these never collide with one.
+constexpr MouseId INJECTED_MOUSE_BASE = 0xFF00;
+constexpr uint8_t INJECTED_MICE = 9;
+
+// Holds Bridge's mouse mutex for one scope.
+class MouseLock {
+public:
+  explicit MouseLock(SemaphoreHandle_t mutex) : _mutex(mutex) {
+    xSemaphoreTake(_mutex, portMAX_DELAY);
+  }
+  ~MouseLock() { xSemaphoreGive(_mutex); }
+  MouseLock(const MouseLock &) = delete;
+  MouseLock &operator=(const MouseLock &) = delete;
+
+private:
+  SemaphoreHandle_t _mutex;
+};
 } // namespace
 
 uint8_t Bridge::_currentSlot = 0;
@@ -22,9 +37,10 @@ InputLock Bridge::_inputLock;
 LedPattern Bridge::_ledPattern;
 SerialInject Bridge::_serialInject;
 bool Bridge::_injectedKeysHeld = false;
-bool Bridge::_injectedButtonsHeld = false;
 bool Bridge::_ledOn = false;
 std::atomic<int> Bridge::_pendingLed{-1};
+MouseMerger Bridge::_mouseMerger;
+SemaphoreHandle_t Bridge::_mouseMutex = nullptr;
 
 void Bridge::begin() {
   // 1. Load saved slot
@@ -49,6 +65,7 @@ void Bridge::begin() {
   _bleManager.begin(_currentSlot, deviceNames[_currentSlot]);
 
   // 4. Init USB
+  _mouseMutex = xSemaphoreCreateMutex();
   USBManager::setKeyboardCallback(onKeyboardReport);
   USBManager::setMouseCallbacks(onMouseReport, onMouseGone);
   USBManager::begin();
@@ -60,6 +77,7 @@ void Bridge::loop() {
   pollSerialCommand();
   if (_serialInject.expire(millis()))
     turnInjectOff("idle timeout");
+  sendMouseReports();
   updateLed();
 }
 
@@ -141,6 +159,9 @@ void Bridge::runSerialCommand(const SerialCommand &cmd) {
   case SerialCommand::Mouse:
     injectMouseReport(cmd);
     break;
+  case SerialCommand::MouseGone:
+    injectMouseGone(cmd);
+    break;
   case SerialCommand::Unknown:
     Serial.println("[Serial] unknown command");
     break;
@@ -149,11 +170,17 @@ void Bridge::runSerialCommand(const SerialCommand &cmd) {
   }
 }
 
+bool Bridge::acceptInjection(const char *command) {
+  if (_serialInject.accept(millis()))
+    return true;
+  Serial.printf("[Serial] %s refused: inject is off, send \"inject on\"\n",
+                command);
+  return false;
+}
+
 void Bridge::injectKeyboardReport(const SerialCommand &cmd) {
-  if (!_serialInject.accept(millis())) {
-    Serial.println("[Serial] key refused: inject is off, send \"inject on\"");
+  if (!acceptInjection("key"))
     return;
-  }
   Serial.printf("[Serial] key %02X %02X %02X %02X %02X %02X %02X\n",
                 cmd.modifiers, cmd.keys[0], cmd.keys[1], cmd.keys[2],
                 cmd.keys[3], cmd.keys[4], cmd.keys[5]);
@@ -170,36 +197,40 @@ void Bridge::injectKeyboardReport(const SerialCommand &cmd) {
 }
 
 void Bridge::injectMouseReport(const SerialCommand &cmd) {
-  if (!_serialInject.accept(millis())) {
-    Serial.println("[Serial] mouse refused: inject is off, send \"inject on\"");
+  if (!acceptInjection("mouse"))
     return;
-  }
-  Serial.printf("[Serial] mouse %02X %d %d %d\n", cmd.buttons, cmd.x, cmd.y,
-                cmd.wheel);
-  // Same entry as the USB mouse callback, as one more mouse.
+  Serial.printf("[Serial] mouse%d %02X %d %d %d\n", cmd.mouse, cmd.buttons,
+                cmd.x, cmd.y, cmd.wheel);
+  // Same entry as the USB mouse callback; each injected mouse is one more
+  // mouse.
   const uint8_t report[4] = {cmd.buttons, static_cast<uint8_t>(cmd.x),
                              static_cast<uint8_t>(cmd.y),
                              static_cast<uint8_t>(cmd.wheel)};
-  _injectedButtonsHeld = cmd.buttons != 0;
-  onMouseReport(INJECTED_MOUSE, report, sizeof(report));
+  onMouseReport(INJECTED_MOUSE_BASE + cmd.mouse, report, sizeof(report));
+}
+
+void Bridge::injectMouseGone(const SerialCommand &cmd) {
+  if (!acceptInjection("mouse"))
+    return;
+  Serial.printf("[Serial] mouse%d gone\n", cmd.mouse);
+  // Same entry as a USB mouse that went away.
+  onMouseGone(INJECTED_MOUSE_BASE + cmd.mouse);
 }
 
 void Bridge::turnInjectOff(const char *reason) {
   _serialInject.turnOff();
   Serial.printf("[Serial] inject off (%s)\n", reason);
-  // Only when injection left a key or button down, so a routine "inject off"
-  // does not release a real keyboard's held keys. Until reports from several
-  // mice are merged, releasing the injected mouse releases every mouse button.
+  // Only when injection left a key down, so a routine "inject off" does not
+  // release a real keyboard's held keys. Injected mice go away instead, which
+  // releases only their own buttons.
   if (_injectedKeysHeld) {
     _injectedKeysHeld = false;
     const hid_keyboard_input_report_boot_t release = {};
     onKeyboardReport(reinterpret_cast<const uint8_t *>(&release),
                      sizeof(release));
   }
-  if (_injectedButtonsHeld) {
-    _injectedButtonsHeld = false;
-    onMouseGone(INJECTED_MOUSE);
-  }
+  for (uint8_t mouse = 1; mouse <= INJECTED_MICE; mouse++)
+    onMouseGone(INJECTED_MOUSE_BASE + mouse);
 }
 
 void Bridge::pressSwitchCombo(uint8_t slot) {
@@ -311,23 +342,48 @@ void Bridge::onKeyboardReport(const uint8_t *data, size_t length) {
   _bleManager.sendKeyboardReport(kb_report->key, kb_report->modifier.val);
 }
 
-void Bridge::onMouseReport(MouseId, const uint8_t *data, size_t length) {
+void Bridge::onMouseReport(MouseId mouse, const uint8_t *data, size_t length) {
   // Boot mouse report: buttons, X, Y, and the wheel if the mouse sends it.
-  // Not logged: a moving mouse sends about 100 reports a second.
+  // Not logged: a moving mouse sends about 100 reports a second. Merged here,
+  // sent by the loop (sendMouseReports).
   if (length < 3)
     return;
   const int8_t wheel = length >= 4 ? static_cast<int8_t>(data[3]) : 0;
-  _bleManager.sendMouseReport(data[0], static_cast<int8_t>(data[1]),
-                              static_cast<int8_t>(data[2]), wheel);
+  MouseLock lock(_mouseMutex);
+  _mouseMerger.onReport(mouse, data[0], static_cast<int8_t>(data[1]),
+                        static_cast<int8_t>(data[2]), wheel);
 }
 
-void Bridge::onMouseGone(MouseId) {
-  // Reports are forwarded one by one, so a mouse unplugged mid-drag would
-  // leave its button held on the computer.
-  releaseMouse();
+void Bridge::onMouseGone(MouseId mouse) {
+  // Its buttons count as released; if that changes what the computer holds,
+  // the merger queues the release report.
+  MouseLock lock(_mouseMutex);
+  _mouseMerger.onGone(mouse);
 }
 
-void Bridge::releaseMouse() { _bleManager.sendMouseReport(0, 0, 0, 0); }
+void Bridge::sendMouseReports() {
+  // One report per round, about 100 a second like the mice themselves; what
+  // arrives in between is merged. Taken and sent under the lock, so a release
+  // from another task cannot overtake a report already taken.
+  MouseLock lock(_mouseMutex);
+  // Without a computer the reports would be dropped anyway; clearing also
+  // keeps movement made meanwhile from arriving after it reconnects.
+  if (!_bleManager.isConnected()) {
+    _mouseMerger.clear();
+    return;
+  }
+  MouseReport report;
+  if (_mouseMerger.next(report))
+    _bleManager.sendMouseReport(report.buttons, report.x, report.y,
+                                report.wheel);
+}
+
+void Bridge::releaseMouse() {
+  // Pending reports could press a button again after the release.
+  MouseLock lock(_mouseMutex);
+  _mouseMerger.clear();
+  _bleManager.sendMouseReport(0, 0, 0, 0);
+}
 
 void Bridge::requestLed(LedPattern::Kind kind) {
   // A key flash must not overwrite a lock or unlock request the loop has not
