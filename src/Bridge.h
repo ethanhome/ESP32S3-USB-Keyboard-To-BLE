@@ -13,6 +13,7 @@
 #include <Arduino.h>
 #include <InputLock.h>
 #include <LedPattern.h>
+#include <MouseMerger.h>
 #include <Preferences.h>
 #include <SerialCommand.h>
 #include <SerialInject.h>
@@ -46,11 +47,14 @@ private:
   static SerialInject _serialInject;
   /** @brief Whether the last injected report still holds a key or modifier. */
   static bool _injectedKeysHeld;
-  /** @brief Whether the last injected mouse report still holds a button. */
-  static bool _injectedButtonsHeld;
   static bool _ledOn;
   /** @brief LedPattern::Kind requested by the USB task, or -1 for none. */
   static std::atomic<int> _pendingLed;
+  /** @brief Written by the USB task, read by the loop; guarded by
+   * _mouseMutex, which also covers sending mouse reports so a release cannot
+   * be overtaken by a report taken before it. */
+  static MouseMerger _mouseMerger;
+  static SemaphoreHandle_t _mouseMutex;
 
   /** @brief Callback for processing USB keyboard reports. */
   static void onKeyboardReport(const uint8_t *data, size_t length);
@@ -64,7 +68,14 @@ private:
   /** @brief Callback for a mouse that went away; releases its buttons. */
   static void onMouseGone(MouseId mouse);
 
-  /** @brief Releases all mouse buttons on the connected computer. */
+  /**
+   * @brief Sends the merged mouse reports waiting in MouseMerger; drops them
+   * while no computer is connected. Runs on the loop task.
+   */
+  static void sendMouseReports();
+
+  /** @brief Drops pending mouse reports and releases all mouse buttons on the
+   * connected computer. */
   static void releaseMouse();
 
   /**
@@ -78,6 +89,12 @@ private:
    * SerialCommand). Used by the hardware self-test.
    */
   static void pollSerialCommand();
+
+  /**
+   * @brief Asks Serial Inject to accept one injection command now; if it is
+   * off, says the command was refused.
+   */
+  static bool acceptInjection(const char *command);
 
   /** @brief Runs one parsed serial command. */
   static void runSerialCommand(const SerialCommand &cmd);
@@ -95,9 +112,15 @@ private:
   static void injectMouseReport(const SerialCommand &cmd);
 
   /**
-   * @brief Turns Serial Inject off; releases keys and mouse buttons an
-   * injected report left held, so the serial port cannot keep typing or
-   * dragging once injection is off.
+   * @brief Feeds "injected mouse N went away" through the mouse path if
+   * Serial Inject is on, otherwise says why it was refused.
+   */
+  static void injectMouseGone(const SerialCommand &cmd);
+
+  /**
+   * @brief Turns Serial Inject off; releases keys an injected report left
+   * held and makes every injected mouse go away, so the serial port cannot
+   * keep typing or dragging once injection is off.
    */
   static void turnInjectOff(const char *reason);
 

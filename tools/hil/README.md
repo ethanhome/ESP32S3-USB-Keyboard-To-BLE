@@ -24,6 +24,8 @@
 | `test_key_refused_while_inject_off` | 不开注入就发 `key` | 串口回复拒绝原因，Mac 什么都收不到 |
 | `test_plain_keys_arrive` | 注入 F13，再注入 Shift+F19 | Mac 收到同样的按下和松开 |
 | `test_mouse_reports_arrive` | 不开注入时发 `mouse` 被拒；打开后注入移动、滚轮、按键 5 按下和松开 | Mac 收到同样的位移、滚轮和按键变化 |
+| `test_fast_movement_is_not_lost` | 不等回显，连续注入 40 条 X +100、Y -100，再反方向来一遍 | Mac 收到的位移总和分别是 +4000/-4000 和反向，没有其他事件（报告被合并，条数会少于 40） |
+| `test_gone_mouse_releases_its_buttons` | 注入鼠标 1 和鼠标 2 都按住按键 5，依次发 `mouse2 gone`、`mouse1 gone` | 鼠标 2 断开时还有鼠标 1 按着，什么都不收；鼠标 1 断开时收到按键 5 松开 |
 | `test_input_lock_blocks_injection` | 注入锁定组合键，再注入 F13；解锁后再注入 F13 | 锁定时什么都收不到，解锁后收到 |
 | `test_inject_off_releases_held_keys` | 注入 F13 按下和鼠标按键 5 按下后发 `inject off` | Mac 收到 F13 和按键 5 松开（关闭注入时固件补发松开） |
 | `test_switch_N_sends_signal_key` | 注入鼠标按键 5 按下，再发 `switch N` | Mac 依次收到按键 5 松开、对应的信号键按下和松开 |

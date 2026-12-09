@@ -51,11 +51,39 @@ bool parseKey(const char *line, size_t length, SerialCommand &cmd) {
   return true;
 }
 
-// "mouse BB XX YY WW": the button byte, then X, Y and wheel as signed bytes.
+// "mouse" or "mouseN" (N = 1-9, "mouse" is mouse 1): sets cmd.mouse and
+// returns the length of the word, or 0 if the line does not start with it.
+size_t parseMouseWord(const char *line, size_t length, SerialCommand &cmd) {
+  static const char WORD[] = "mouse";
+  const size_t wordLength = sizeof(WORD) - 1;
+  if (length < wordLength || strncmp(line, WORD, wordLength) != 0)
+    return 0;
+  if (length > wordLength && line[wordLength] >= '1' &&
+      line[wordLength] <= '9') {
+    cmd.mouse = static_cast<uint8_t>(line[wordLength] - '0');
+    return wordLength + 1;
+  }
+  cmd.mouse = 1;
+  return wordLength;
+}
+
+// "mouse[N] BB XX YY WW": the button byte, then X, Y and wheel as signed
+// bytes; "mouse[N] gone": that mouse went away.
 bool parseMouse(const char *line, size_t length, SerialCommand &cmd) {
-  uint8_t bytes[4];
-  if (!parseBytes(line, length, "mouse", bytes, sizeof(bytes)))
+  const size_t wordLength = parseMouseWord(line, length, cmd);
+  if (wordLength == 0)
     return false;
+  const char *rest = line + wordLength;
+  const size_t restLength = length - wordLength;
+  if (equalsWord(rest, restLength, " gone")) {
+    cmd.type = SerialCommand::MouseGone;
+    return true;
+  }
+  uint8_t bytes[4];
+  if (!parseBytes(rest, restLength, "", bytes, sizeof(bytes))) {
+    cmd.mouse = 0;
+    return false;
+  }
   cmd.type = SerialCommand::Mouse;
   cmd.buttons = bytes[0];
   cmd.x = static_cast<int8_t>(bytes[1]);
@@ -72,7 +100,7 @@ SerialCommand parseSerialCommand(const char *line) {
   while (length > 0 && isSpace(line[length - 1]))
     length--;
 
-  SerialCommand cmd = {SerialCommand::Unknown, 0, 0, {}, 0, 0, 0, 0};
+  SerialCommand cmd = {SerialCommand::Unknown, 0, 0, {}, 0, 0, 0, 0, 0};
   if (length == 0) {
     cmd.type = SerialCommand::Blank;
     return cmd;
