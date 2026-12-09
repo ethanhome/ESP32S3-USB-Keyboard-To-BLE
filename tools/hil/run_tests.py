@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+"""Hardware-in-the-loop test: inject keyboard reports over the board's serial
+port and check what this Mac receives over BLE. See tools/hil/README.md.
+
+Run with PlatformIO's Python, which already has pyserial:
+    ~/.platformio/penv/bin/python tools/hil/run_tests.py [--flash]
+"""
+
+import argparse
+import glob
+import json
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+
+import serial
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+OBSERVER_SRC = os.path.join(ROOT, "tools", "hil", "observer.swift")
+OBSERVER_BIN = os.path.join(ROOT, ".pio", "hil", "observer")
+
+# HID keyboard usages. Test keys do nothing on macOS, in case the bridge cannot
+# be seized and they reach the frontmost app. F14/F15 are brightness keys and
+# F16-F18 are monctl's signal keys, so neither is used for plain keys.
+F13, F19 = 0x68, 0x6E
+F16 = 0x6B
+SCROLL_LOCK, KEY_L, KEY_1 = 0x47, 0x0F, 0x1E
+LEFT_SHIFT = 0xE1
+MOD_LEFT_SHIFT = 0x02
+
+QUIET_S = 1.0  # how long "nothing arrives" is watched for
+EVENT_TIMEOUT_S = 3.0
+RECONNECT_TIMEOUT_S = 60.0
+
+
+class Failure(Exception):
+    pass
+
+
+def find_port():
+    ports = sorted(glob.glob("/dev/cu.usbmodem*") + glob.glob("/dev/cu.usbserial*")
+                   + glob.glob("/dev/cu.wchusbserial*"))
+    if len(ports) != 1:
+        raise Failure(f"cannot pick the board's serial port from {ports}; pass --port")
+    return ports[0]
+
+
+class Board:
+    """The bridge's serial port: sends commands and collects output lines."""
+
+    def __init__(self, port, verbose):
+        self.lines = queue.Queue()
+        self.verbose = verbose
+        self.port = serial.Serial()
+        self.port.port = port
+        self.port.baudrate = 115200
+        self.port.timeout = 0.1
+        # Keeping DTR/RTS low should stop opening the port from resetting the
+        # board; on macOS this board resets anyway, which main() allows for.
+        self.port.dtr = False
+        self.port.rts = False
+        self.port.open()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        buffer = b""
+        while True:
+            try:
+                buffer += self.port.read(4096)
+            except serial.SerialException:
+                return
+            while b"\n" in buffer:
+                raw, buffer = buffer.split(b"\n", 1)
+                line = raw.decode(errors="replace").rstrip()
+                if self.verbose:
+                    print(f"    board| {line}")
+                self.lines.put(line)
+
+    def drain(self):
+        while not self.lines.empty():
+            self.lines.get_nowait()
+
+    def send(self, command):
+        print(f"  > {command}")
+        self.port.write((command + "\n").encode())
+
+    def expect(self, pattern, timeout=EVENT_TIMEOUT_S):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                line = self.lines.get(timeout=deadline - time.time())
+            except queue.Empty:
+                break
+            match = re.search(pattern, line)
+            if match:
+                return match
+        raise Failure(f"board never printed /{pattern}/")
+
+    def key(self, modifiers=0, *keys):
+        codes = list(keys) + [0] * (6 - len(keys))
+        self.send("key " + " ".join(f"{b:02X}" for b in [modifiers] + codes))
+        self.expect(r"^\[Serial\] key ")
+
+    def close(self):
+        self.port.close()
+
+
+class Observer:
+    """The Mac side: what the bridge's BLE keyboard delivers to this Mac."""
+
+    def __init__(self, verbose):
+        build_observer()
+        self.events = queue.Queue()
+        self.verbose = verbose
+        self.device = None
+        self.process = subprocess.Popen([OBSERVER_BIN], stdout=subprocess.PIPE, text=True)
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self):
+        for line in self.process.stdout:
+            event = json.loads(line)
+            if self.verbose:
+                print(f"    mac  | {line.rstrip()}")
+            kind = event["event"]
+            if kind == "error":
+                print(f"  ! observer: {event['message']}")
+            else:
+                self.events.put(event)
+
+    def drain(self):
+        while not self.events.empty():
+            self.events.get_nowait()
+
+    def wait_for_device(self, timeout=RECONNECT_TIMEOUT_S):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                event = self.events.get(timeout=deadline - time.time())
+            except queue.Empty:
+                break
+            if event["event"] == "device" and event["state"] == "added":
+                self.device = event
+                return event
+        raise Failure("the bridge never showed up as a keyboard on this Mac "
+                      "(not connected, or no Input Monitoring permission)")
+
+    def keys(self, count, timeout=EVENT_TIMEOUT_S):
+        """Collects the next `count` key changes, then watches a moment longer
+        so extra changes are caught too."""
+        changes = []
+        deadline = time.time() + timeout
+        while True:
+            wait = deadline - time.time() if len(changes) < count else 0.3
+            try:
+                event = self.events.get(timeout=max(wait, 0))
+            except queue.Empty:
+                return changes
+            if event["event"] == "key":
+                changes.append((event["usage"], event["down"]))
+
+    def close(self):
+        self.process.terminate()
+        self.process.wait()
+
+
+def build_observer():
+    if (os.path.exists(OBSERVER_BIN)
+            and os.path.getmtime(OBSERVER_BIN) >= os.path.getmtime(OBSERVER_SRC)):
+        return
+    os.makedirs(os.path.dirname(OBSERVER_BIN), exist_ok=True)
+    print("Building observer...")
+    subprocess.run(["swiftc", "-O", OBSERVER_SRC, "-o", OBSERVER_BIN], check=True)
+
+
+def down(usage):
+    return (usage, True)
+
+
+def up(usage):
+    return (usage, False)
+
+
+def check(mac, label, expected):
+    """Compares the next key changes with `expected`; changes caused by one
+    report may arrive in any order, so each step is compared as a set."""
+    observed = mac.keys(len(expected), timeout=EVENT_TIMEOUT_S if expected else QUIET_S)
+    if sorted(observed) != sorted(expected):
+        raise Failure(f"{label}: expected {fmt(expected)}, observed {fmt(observed)}")
+
+
+def fmt(changes):
+    if not changes:
+        return "nothing"
+    return ", ".join(f"{u:#04x} {'down' if d else 'up'}" for u, d in changes)
+
+
+# --- Tests -----------------------------------------------------------------
+
+
+def test_key_refused_while_inject_off(board, mac):
+    board.send("key 00 68 00 00 00 00 00")
+    board.expect(r"key refused: inject is off")
+    check(mac, "refused key", [])
+
+
+def test_plain_keys_arrive(board, mac):
+    board.key(0, F13)
+    check(mac, "F13 press", [down(F13)])
+    board.key(0)
+    check(mac, "F13 release", [up(F13)])
+    board.key(MOD_LEFT_SHIFT, F19)
+    check(mac, "Shift+F19 press", [down(LEFT_SHIFT), down(F19)])
+    board.key(0)
+    check(mac, "Shift+F19 release", [up(LEFT_SHIFT), up(F19)])
+
+
+def test_input_lock_blocks_injection(board, mac):
+    board.key(0, SCROLL_LOCK, KEY_L)
+    board.expect(r"\[Lock\] Input locked")
+    board.key(0)
+    check(mac, "lock combo", [])
+    board.key(0, F13)
+    board.key(0)
+    check(mac, "F13 while locked", [])
+
+    board.key(0, SCROLL_LOCK, KEY_L)
+    board.expect(r"\[Lock\] Input unlocked")
+    board.key(0)
+    check(mac, "unlock combo", [])
+    board.key(0, F13)
+    check(mac, "F13 after unlock", [down(F13)])
+    board.key(0)
+    check(mac, "F13 release after unlock", [up(F13)])
+
+
+def test_inject_off_releases_held_keys(board, mac):
+    board.key(0, F13)
+    check(mac, "F13 press", [down(F13)])
+    board.send("inject off")
+    board.expect(r"\[Serial\] inject off")
+    check(mac, "inject off", [up(F13)])
+    board.send("inject on")
+    board.expect(r"INJECT ON")
+
+
+def make_switch_test(home, target):
+    def test_switch_sends_signal_key(board, mac):
+        signal = F16 + target - 1
+        board.send(f"switch {target}")
+        board.expect(rf"\[Serial\] switch {target}")
+        check(mac, f"switch {target}", [down(signal), up(signal)])
+        # The board restarts on the target slot; bring it back for the next run.
+        board.expect(rf"\[Config\] Starting on device slot {target}", timeout=15)
+        mac.drain()
+        time.sleep(2)
+        board.send(f"switch {home}")
+        board.expect(rf"\[Config\] Starting on device slot {home}", timeout=15)
+        print(f"  waiting for slot {home} to reconnect to this Mac...")
+        mac.wait_for_device()
+    test_switch_sends_signal_key.__name__ = f"test_switch_{target}_sends_signal_key"
+    return test_switch_sends_signal_key
+
+
+def with_monctl_paused(test):
+    def paused(board, mac):
+        running = subprocess.run(["pgrep", "-x", "monctl"],
+                                 capture_output=True).returncode == 0
+        if running:
+            print("  pausing monctl so the signal key does not switch the monitor")
+            subprocess.run(["pkill", "-x", "monctl"])
+            time.sleep(1)
+        try:
+            test(board, mac)
+        finally:
+            if running:
+                print("  reopening monctl")
+                subprocess.run(["open", "-a", "monctl"])
+    paused.__name__ = test.__name__
+    return paused
+
+
+# ---------------------------------------------------------------------------
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--flash", action="store_true", help="build and flash first")
+    parser.add_argument("--port", help="board serial port (default: auto-detect)")
+    parser.add_argument("--switch-to", type=int, choices=[1, 2, 3],
+                        help="slot the switch test leaves for (default: slot 1, or 2 if this Mac is on slot 1); its computer receives a signal key on the way back")
+    parser.add_argument("--skip-switch", action="store_true",
+                        help="skip the switch test (it restarts the board twice and "
+                             "pauses monctl on this Mac)")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="print every board line and observer event")
+    args = parser.parse_args()
+
+    port = args.port or find_port()
+    if args.flash:
+        print("Flashing...")
+        subprocess.run(["pio", "run", "-t", "upload", "--upload-port", port],
+                       cwd=ROOT, check=True)
+
+    mac = Observer(args.verbose)
+    board = None
+    failures = []
+    try:
+        device = mac.wait_for_device()
+        print(f"Observing {device['name']} (seized: {device['seized']})")
+        slot = re.search(r"(\d)$", device["name"])
+        if not slot:
+            raise Failure(f"cannot tell this Mac's slot from {device['name']!r}")
+        home = int(slot.group(1))
+
+        board = Board(port, args.verbose)
+        # On this board opening the port resets it despite DTR/RTS staying low,
+        # so wait for it to boot and reconnect before testing.
+        try:
+            board.expect(r"^rst:", timeout=1.5)
+        except Failure:
+            pass
+        else:
+            board.expect(r"READY", timeout=15)
+            print("  board restarted on open; waiting for it to reconnect...")
+            mac.wait_for_device()
+            time.sleep(1)
+        board.drain()
+        mac.drain()
+
+        tests = [test_key_refused_while_inject_off]
+        injected = [test_plain_keys_arrive, test_input_lock_blocks_injection,
+                    test_inject_off_releases_held_keys]
+        if not args.skip_switch:
+            target = args.switch_to or (1 if home != 1 else 2)
+            if target == home:
+                raise Failure("--switch-to must differ from this Mac's slot")
+            switch_test = make_switch_test(home, target)
+            if not device["seized"]:
+                # The signal key reaches macOS, and monctl would switch the
+                # monitor on it.
+                switch_test = with_monctl_paused(switch_test)
+            injected.append(switch_test)
+
+        for test in tests:
+            failures += run(test, board, mac)
+        board.send("inject on")
+        board.expect(r"INJECT ON")
+        try:
+            for test in injected:
+                failures += run(test, board, mac)
+        finally:
+            # A restart already turned injection off; this is harmless then.
+            board.send("inject off")
+            board.expect(r"\[Serial\] inject off")
+    except Failure as error:
+        failures.append(("setup", str(error)))
+    finally:
+        if board:
+            board.close()
+        time.sleep(0.3)
+        mac.close()
+
+    print()
+    if failures:
+        for name, message in failures:
+            print(f"FAIL {name}: {message}")
+        return 1
+    print("PASS")
+    return 0
+
+
+def run(test, board, mac):
+    print(f"- {test.__name__}")
+    mac.drain()
+    try:
+        test(board, mac)
+    except Failure as error:
+        # Leave no key held for the next test.
+        try:
+            board.key(0)
+        except Failure:
+            pass
+        return [(test.__name__, str(error))]
+    return []
+
+
+if __name__ == "__main__":
+    sys.exit(main())

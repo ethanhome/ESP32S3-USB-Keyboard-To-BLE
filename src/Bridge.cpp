@@ -1,6 +1,5 @@
 #include "Bridge.h"
 #include "NVSUtils.h"
-#include <SerialCommand.h>
 #include <hid_usage_keyboard.h>
 
 namespace {
@@ -18,6 +17,8 @@ BLEManager Bridge::_bleManager;
 Preferences Bridge::_preferences;
 InputLock Bridge::_inputLock;
 LedPattern Bridge::_ledPattern;
+SerialInject Bridge::_serialInject;
+bool Bridge::_injectedKeysHeld = false;
 bool Bridge::_ledOn = false;
 std::atomic<int> Bridge::_pendingLed{-1};
 
@@ -52,6 +53,8 @@ void Bridge::loop() {
   // USB and BLE run in background tasks. Idle operation stays silent so UART
   // status logs do not blink the board's TX LED every five seconds.
   pollSerialCommand();
+  if (_serialInject.expire(millis()))
+    turnInjectOff("idle timeout");
   updateLed();
 }
 
@@ -93,29 +96,82 @@ void Bridge::pollSerialCommand() {
     length = 0;
     tooLong = false;
 
-    switch (cmd.type) {
-    case SerialCommand::Switch:
-      // Without switching the combo would be forwarded as real keys, and the
-      // serial port must never type on the computer.
-      if (!ENABLE_DEVICE_SWITCHING) {
-        Serial.println("[Serial] unknown command");
-        break;
-      }
-      // Input Lock ignores the switch combo, so say why nothing happens.
-      if (ENABLE_INPUT_LOCK && _inputLock.isLocked()) {
-        Serial.println("[Serial] keyboard locked");
-        break;
-      }
-      Serial.printf("[Serial] switch %d\n", cmd.slot);
-      pressSwitchCombo(cmd.slot);
-      break;
-    case SerialCommand::Unknown:
+    runSerialCommand(cmd);
+  }
+}
+
+// The serial port may only type on the computer after Serial Inject has been
+// turned on explicitly with "inject on".
+void Bridge::runSerialCommand(const SerialCommand &cmd) {
+  switch (cmd.type) {
+  case SerialCommand::Switch:
+    // Without switching the combo would be forwarded as real keys, which is
+    // typing; "switch N" works the same whether or not injection is on.
+    if (!ENABLE_DEVICE_SWITCHING) {
       Serial.println("[Serial] unknown command");
       break;
-    case SerialCommand::Blank:
+    }
+    // Input Lock ignores the switch combo, so say why nothing happens.
+    if (ENABLE_INPUT_LOCK && _inputLock.isLocked()) {
+      Serial.println("[Serial] keyboard locked");
       break;
     }
+    Serial.printf("[Serial] switch %d\n", cmd.slot);
+    pressSwitchCombo(cmd.slot);
+    break;
+  case SerialCommand::InjectOn:
+    _serialInject.turnOn(millis());
+    Serial.printf("[Serial] !!! INJECT ON: serial \"key\" commands now type "
+                  "on the computer (off on restart, after %lu min without "
+                  "injection, or \"inject off\") !!!\n",
+                  static_cast<unsigned long>(SerialInject::IDLE_TIMEOUT_MS /
+                                             60000UL));
+    break;
+  case SerialCommand::InjectOff:
+    turnInjectOff("command");
+    break;
+  case SerialCommand::Key:
+    injectKeyboardReport(cmd);
+    break;
+  case SerialCommand::Unknown:
+    Serial.println("[Serial] unknown command");
+    break;
+  case SerialCommand::Blank:
+    break;
   }
+}
+
+void Bridge::injectKeyboardReport(const SerialCommand &cmd) {
+  if (!_serialInject.accept(millis())) {
+    Serial.println("[Serial] key refused: inject is off, send \"inject on\"");
+    return;
+  }
+  Serial.printf("[Serial] key %02X %02X %02X %02X %02X %02X %02X\n",
+                cmd.modifiers, cmd.keys[0], cmd.keys[1], cmd.keys[2],
+                cmd.keys[3], cmd.keys[4], cmd.keys[5]);
+  // Same entry as the USB keyboard callback, so Input Lock, the Switch Combo
+  // and the Lock Combo apply to injected reports too. Like pressSwitchCombo this runs
+  // on the loop task, unserialised with the USB host task.
+  hid_keyboard_input_report_boot_t report = {};
+  report.modifier.val = cmd.modifiers;
+  memcpy(report.key, cmd.keys, sizeof(report.key));
+  _injectedKeysHeld = cmd.modifiers != 0;
+  for (uint8_t key : cmd.keys)
+    _injectedKeysHeld = _injectedKeysHeld || key != 0;
+  onKeyboardReport(reinterpret_cast<const uint8_t *>(&report), sizeof(report));
+}
+
+void Bridge::turnInjectOff(const char *reason) {
+  _serialInject.turnOff();
+  Serial.printf("[Serial] inject off (%s)\n", reason);
+  if (!_injectedKeysHeld)
+    return;
+  // Only when injection left a key down, so a real keyboard's held keys are
+  // not released by a routine "inject off".
+  _injectedKeysHeld = false;
+  const hid_keyboard_input_report_boot_t release = {};
+  onKeyboardReport(reinterpret_cast<const uint8_t *>(&release),
+                   sizeof(release));
 }
 
 void Bridge::pressSwitchCombo(uint8_t slot) {

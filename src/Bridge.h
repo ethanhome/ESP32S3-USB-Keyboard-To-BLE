@@ -14,6 +14,8 @@
 #include <InputLock.h>
 #include <LedPattern.h>
 #include <Preferences.h>
+#include <SerialCommand.h>
+#include <SerialInject.h>
 #include <atomic>
 
 class Bridge {
@@ -41,6 +43,9 @@ private:
   static Preferences _preferences;
   static InputLock _inputLock;
   static LedPattern _ledPattern;
+  static SerialInject _serialInject;
+  /** @brief Whether the last injected report still holds a key or modifier. */
+  static bool _injectedKeysHeld;
   static bool _ledOn;
   /** @brief LedPattern::Kind requested by the USB task, or -1 for none. */
   static std::atomic<int> _pendingLed;
@@ -55,10 +60,25 @@ private:
   static void sendSwitchSignal(uint8_t slot);
 
   /**
-   * @brief Reads serial input and runs complete "switch N" lines, which press
-   * Scroll Lock + N as if typed on the keyboard. Used by the hardware self-test.
+   * @brief Reads serial input and runs complete command lines (see
+   * SerialCommand). Used by the hardware self-test.
    */
   static void pollSerialCommand();
+
+  /** @brief Runs one parsed serial command. */
+  static void runSerialCommand(const SerialCommand &cmd);
+
+  /**
+   * @brief Feeds an injected report through the keyboard path if Serial
+   * Inject is on, otherwise says why it was refused.
+   */
+  static void injectKeyboardReport(const SerialCommand &cmd);
+
+  /**
+   * @brief Turns Serial Inject off; releases keys an injected report left
+   * held, so the serial port cannot keep typing once injection is off.
+   */
+  static void turnInjectOff(const char *reason);
 
   /**
    * @brief Feeds a Scroll Lock + N press and release through the keyboard path.
