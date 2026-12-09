@@ -2,12 +2,12 @@
 #include <stdint.h>
 
 /**
- * @brief Keyboard Lock: decides, report by report, whether keys reach the
+ * @brief Input Lock: decides, report by report, whether keys reach the
  * computer. The Lock Combo (exactly Scroll Lock + L, no modifiers, either
  * order) toggles the lock once per press; while locked nothing else gets
  * through. The state lives in RAM only, so a restart unlocks.
  */
-class KeyboardLock {
+class InputLock {
 public:
   /** HID usage IDs, kept here so the library builds without TinyUSB. */
   static constexpr uint8_t KEY_SCROLL_LOCK = 0x47;

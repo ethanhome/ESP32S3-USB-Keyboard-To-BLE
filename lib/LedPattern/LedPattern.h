@@ -2,7 +2,7 @@
 #include <stdint.h>
 
 /**
- * @brief Non-blocking LED feedback for Keyboard Lock. Start a pattern with
+ * @brief Non-blocking LED feedback for Input Lock. Start a pattern with
  * play() and poll isOn() to drive the pin. A pattern runs to completion: play()
  * is ignored while one is still running.
  */

@@ -15,7 +15,7 @@
 
 **Status:** ready-for-agent
 
-- [ ] 代码和测试里不再出现 `KeyboardLock` 和 `ENABLE_KEYBOARD_LOCK`
-- [ ] README 里不再用“键盘锁定”，统一叫“输入锁定”，和 `GLOSSARY.md` 一致
-- [ ] 现有锁定测试的逻辑不变，只跟着改名，`pio test -e native` 全部通过
-- [ ] 固件能编译
+- [x] 代码和测试里不再出现 `KeyboardLock` 和 `ENABLE_KEYBOARD_LOCK`
+- [x] README 里不再用“键盘锁定”，统一叫“输入锁定”，和 `GLOSSARY.md` 一致
+- [x] 现有锁定测试的逻辑不变，只跟着改名，`pio test -e native` 全部通过
+- [x] 固件能编译

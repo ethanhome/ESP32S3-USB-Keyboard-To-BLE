@@ -11,7 +11,7 @@
 #include "Config.h"
 #include "USBManager.h"
 #include <Arduino.h>
-#include <KeyboardLock.h>
+#include <InputLock.h>
 #include <LedPattern.h>
 #include <Preferences.h>
 #include <atomic>
@@ -39,7 +39,7 @@ private:
   static uint8_t _currentSlot;
   static BLEManager _bleManager;
   static Preferences _preferences;
-  static KeyboardLock _keyboardLock;
+  static InputLock _inputLock;
   static LedPattern _ledPattern;
   static bool _ledOn;
   /** @brief LedPattern::Kind requested by the USB task, or -1 for none. */
@@ -67,10 +67,10 @@ private:
   static void pressSwitchCombo(uint8_t slot);
 
   /**
-   * @brief Applies Keyboard Lock to a report.
+   * @brief Applies Input Lock to a report.
    * @return true if the report must not be processed further.
    */
-  static bool applyKeyboardLock(const uint8_t *keys, uint8_t modifiers);
+  static bool applyInputLock(const uint8_t *keys, uint8_t modifiers);
 
   /** @brief Asks the loop task to play an LED pattern (USB task safe). */
   static void requestLed(LedPattern::Kind kind);
