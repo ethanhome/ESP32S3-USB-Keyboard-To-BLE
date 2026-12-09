@@ -33,6 +33,13 @@
 #define ENABLE_INPUT_LOCK true
 
 /**
+ * @brief Open USB boot mouse interfaces and forward the mouse over BLE.
+ * Only controls the USB side: the BLE report descriptor always includes the
+ * mouse, so turning this off or on never requires pairing again.
+ */
+#define ENABLE_MOUSE true
+
+/**
  * @brief LED feedback pin (blinks to show current slot)
  * Set to -1 to disable, or use your board's built-in LED pin
  */

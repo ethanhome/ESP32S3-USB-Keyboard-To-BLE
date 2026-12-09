@@ -1,26 +1,58 @@
-# ESP32-S3 USB to BLE Keyboard Bridge
+# ESP32-S3 USB to BLE Keyboard & Mouse Bridge
 
-Transform any USB keyboard into a Bluetooth wireless keyboard using ESP32-S3's native USB-OTG hardware.
+Transform a USB keyboard and mouse into one Bluetooth wireless keyboard and mouse using ESP32-S3's native USB-OTG hardware.
 
 ## What This Does
 
 ```
 ┌─────────────┐     USB-C OTG     ┌────────────┐     Bluetooth     ┌──────────────┐
-│ USB Keyboard│ ◄──────────────►  │ ESP32-S3   │ ◄───────────────► │ PC / Phone   │
+│ USB Keyboard│                   │            │
+│ + Mouse     │ ◄──────────────►  │ ESP32-S3   │ ◄───────────────► │ PC / Phone   │
 └─────────────┘                   └────────────┘                   └──────────────┘
 ```
 
-Plug a USB keyboard into ESP32-S3's USB-C port and it becomes a Bluetooth keyboard that can connect to any BLE-compatible device (Windows, macOS, Linux, iOS, Android).
+Plug a USB keyboard, a USB mouse, or both (through a powered hub) into ESP32-S3's USB-C port and they become one Bluetooth keyboard and mouse that can connect to any BLE-compatible device (Windows, macOS, Linux, iOS, Android).
 
 [![Demo](https://img.youtube.com/vi/dVUMYTfJw0s/maxresdefault.jpg)](https://youtu.be/dVUMYTfJw0s)
 
 ## Features
 
 - **Native USB Host** - Uses ESP32-S3's hardware USB-OTG (no software emulation)
-- **Multi-Device Support** - Switch between 3 paired devices with a key combo
+- **Keyboard and Mouse** - A wired mouse or 2.4G receiver shares the keyboard's Bluetooth device and slot
+- **Multi-Device Support** - Switch keyboard and mouse between 3 paired devices with a key combo
 - **Monitor Switching** - Tells the computer being left where the keyboard is going, so [monctl](https://github.com/ethanhome/monctl) can switch a shared monitor too
 - **Low Latency** - Direct HID report forwarding
 - **Universal Compatibility** - Works with Windows, macOS, Linux, iOS, Android, Smart TVs
+
+## Mouse
+
+Plug a wired USB mouse, or the receiver of a 2.4G wireless mouse, into the
+same hub as the keyboard. Each computer then sees one Bluetooth device that is
+both a keyboard and a mouse. Moving, left, right and middle buttons, and the
+wheel all work.
+
+- **Keyboard and mouse together need an externally powered hub.** The board
+  has a single USB port and its VBUS cannot power two devices (see
+  [USB Keyboard Power](#usb-keyboard-power)). A mouse on its own, without a
+  keyboard, works too.
+- **After upgrading, pair every slot again.** Computers cache the old
+  keyboard-only description of the device, so the mouse does nothing until you
+  remove the bridge from each computer's Bluetooth settings and pair it again,
+  once per slot.
+- The mouse follows the keyboard: `Scroll Lock + 1/2/3` moves both. Mouse
+  buttons held at that moment are released on the computer being left before
+  the signal key is sent, so it does not stay dragging. The mouse itself can
+  never switch slots.
+- Only boot-protocol mouse interfaces are used: buttons, X, Y and the wheel.
+  The fake mouse interface some keyboards expose (Cherry keyboards send empty
+  reports on it) is skipped: a mouse interface is never opened on a USB device
+  that also has a boot keyboard interface.
+- The serial log prints one line when a mouse starts working
+  (`[USB] Mouse input started`) and one when it is unplugged, never per report.
+- Input Lock does not block the mouse yet.
+- Set `ENABLE_MOUSE` to `false` in `src/Config.h` to stop opening mice. The
+  Bluetooth description always includes the mouse, so turning this off or on
+  again never requires pairing again.
 
 ## Multi-Device Switching
 
@@ -84,27 +116,32 @@ keyboard, including the signal key and the restart. The firmware echoes
 `ENABLE_DEVICE_SWITCHING` off, `switch N` is refused as an unknown command too.
 While Input Lock is on, `switch N` is refused with `[Serial] keyboard locked`.
 
-**Serial Inject.** The serial port can only type on the computer after
-injection has been turned on explicitly:
+**Serial Inject.** The serial port can only type or move the mouse on the
+computer after injection has been turned on explicitly:
 
 ```
 inject on
 key 02 0B 00 00 00 00 00
 key 00 00 00 00 00 00 00
+mouse 00 0A F6 00
 inject off
 ```
 
 - `inject on` prints a `!!! INJECT ON` warning line. Injection is off after
   every restart, after `inject off`, and after 30 minutes without an `inject on`
-  or accepted `key` command.
+  or accepted `key` or `mouse` command. Turning it off releases keys and mouse
+  buttons an injected report left held.
 - `key MM K1 K2 K3 K4 K5 K6` feeds one keyboard boot report: the modifier byte
   and six key codes, each exactly two hex digits separated by single spaces.
   The example above presses Shift+H, then releases everything.
-- Injected reports take the same path as reports from the USB keyboard, so
-  Input Lock, the Lock Combo and the Switch Combo all apply to them; while
-  locked nothing injected reaches the computer.
-- While injection is off, `key` is refused with
-  `[Serial] key refused: inject is off, send "inject on"`.
+- `mouse BB XX YY WW` feeds one mouse report in the same format: the button
+  byte (button 1 in bit 0), then X, Y and wheel as signed bytes in two's
+  complement (`F6` is -10). The example moves 10 right and 10 up.
+- Injected reports take the same path as reports from the USB keyboard or
+  mouse, so Input Lock, the Lock Combo and the Switch Combo all apply to
+  injected keys; while locked no injected key reaches the computer.
+- While injection is off, `key` and `mouse` are refused with
+  `[Serial] key refused: inject is off, send "inject on"` (or `mouse refused`).
 
 `tools/hil/run_tests.py` uses this to test the board automatically from a Mac;
 see [tools/hil/README.md](tools/hil/README.md).
@@ -112,8 +149,8 @@ see [tools/hil/README.md](tools/hil/README.md).
 Opening the port may reset the board, depending on the host's serial driver
 (it does on macOS with the TEISEKY board), so keep it open for a whole test run.
 
-Unit tests for the command parser, the Serial Inject switch and Input Lock run
-on the host:
+Unit tests for the command parser, the Serial Inject switch, Input Lock and
+the choice of USB interfaces run on the host:
 `pio test -e native`.
 
 ## Input Lock
@@ -227,16 +264,20 @@ pio run
 pio run -t upload
 ```
 
-The firmware uses NimBLE-Arduino 2.5.1 and exposes a keyboard HID service.
-After upgrading from the previous keyboard/mouse combo firmware, forget the old
-Bluetooth device on the computer/phone and pair again to refresh cached services.
+The firmware uses NimBLE-Arduino 2.5.1 and exposes one HID service with a
+keyboard and a mouse report. After upgrading from a keyboard-only version,
+forget the old Bluetooth device on every computer/phone and pair again to
+refresh cached services (see [Mouse](#mouse)).
 
 For troubleshooting, use a 115200 baud UART monitor. Startup should report
-`external Hub support: enabled`, followed by `KEYBOARD connected!` and
-`Keyboard input started` when a supported keyboard is attached. Key presses
+`external Hub support: enabled`, followed by `Keyboard input started` (or
+`Mouse input started`) with the device's address and interface number when a
+supported keyboard or mouse is attached; every other HID interface logs one
+`Skipping ...` line with the reason. Key presses
 produce `[KB]` reports; successful BLE setup logs encrypted authentication and
-`Keyboard notifications: enabled`. Currently only USB boot-protocol keyboard
-interfaces are forwarded; mouse and vendor-specific/NKRO interfaces are skipped.
+`Keyboard notifications: enabled`. Only USB boot-protocol keyboard and mouse
+interfaces are forwarded; vendor-specific/NKRO interfaces are skipped, and so
+is a mouse interface on a device that also has a boot keyboard interface.
 
 When `CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK` is enabled, the host must
 provide an enumeration callback that accepts devices. The firmware supplies this

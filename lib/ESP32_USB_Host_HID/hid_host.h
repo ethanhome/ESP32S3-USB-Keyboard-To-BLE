@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include "esp_err.h"
+#include "usb/usb_types_ch9.h" // PATCH(vendor): for usb_config_desc_t
 #include <freertos/FreeRTOS.h>
 
 #include "hid.h"
@@ -194,6 +195,22 @@ esp_err_t hid_host_device_stop(hid_host_device_handle_t hid_dev_handle);
  */
 uint8_t *hid_host_get_report_descriptor(hid_host_device_handle_t hid_dev_handle,
                                         size_t *report_desc_len);
+
+/**
+ * @brief HID Host get the configuration descriptor of the interface's device
+ *
+ * PATCH(vendor): added so the application can look at the device's other
+ * interfaces when deciding whether to open this one.
+ *
+ * @param[in] hid_dev_handle   HID Device handle
+ * @param[out] config_desc     Active configuration descriptor; valid while the
+ *                             device stays connected
+ *
+ * @return esp_err_t
+ */
+esp_err_t hid_host_device_get_config_descriptor(
+    hid_host_device_handle_t hid_dev_handle,
+    const usb_config_desc_t **config_desc);
 
 /**
  * @brief HID class specific request GET REPORT

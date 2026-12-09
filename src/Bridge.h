@@ -46,12 +46,26 @@ private:
   static SerialInject _serialInject;
   /** @brief Whether the last injected report still holds a key or modifier. */
   static bool _injectedKeysHeld;
+  /** @brief Whether the last injected mouse report still holds a button. */
+  static bool _injectedButtonsHeld;
   static bool _ledOn;
   /** @brief LedPattern::Kind requested by the USB task, or -1 for none. */
   static std::atomic<int> _pendingLed;
 
   /** @brief Callback for processing USB keyboard reports. */
   static void onKeyboardReport(const uint8_t *data, size_t length);
+
+  /**
+   * @brief Callback for boot mouse reports: buttons, X, Y and, when the report
+   * is long enough, the wheel. Never switches slots.
+   */
+  static void onMouseReport(MouseId mouse, const uint8_t *data, size_t length);
+
+  /** @brief Callback for a mouse that went away; releases its buttons. */
+  static void onMouseGone(MouseId mouse);
+
+  /** @brief Releases all mouse buttons on the connected computer. */
+  static void releaseMouse();
 
   /**
    * @brief Sends the signal key for the target slot to the connected computer.
@@ -75,8 +89,15 @@ private:
   static void injectKeyboardReport(const SerialCommand &cmd);
 
   /**
-   * @brief Turns Serial Inject off; releases keys an injected report left
-   * held, so the serial port cannot keep typing once injection is off.
+   * @brief Feeds an injected mouse report through the mouse path if Serial
+   * Inject is on, otherwise says why it was refused.
+   */
+  static void injectMouseReport(const SerialCommand &cmd);
+
+  /**
+   * @brief Turns Serial Inject off; releases keys and mouse buttons an
+   * injected report left held, so the serial port cannot keep typing or
+   * dragging once injection is off.
    */
   static void turnInjectOff(const char *reason);
 

@@ -17,6 +17,7 @@ spike 的补丁让查找同时匹配端点地址和所属设备，真机上验�
 
 - `hid_host.c` 文件头写明上游地址、commit 和每个补丁；补丁处用 `PATCH(vendor)` 标出，方便搜索。
 - 只复制编译需要的源文件和 `LICENSE`（Apache-2.0），不复制 examples 和图片。
+- 后来又加了一处补丁：新增 `hid_host_device_get_config_descriptor()`，返回接口所属设备的配置描述符。`USBManager` 用它判断同一设备上有没有 boot 键盘接口，从而跳过 Cherry 那种假鼠标接口（ticket 04）。它只是新增的读取接口，不改驱动逻辑，所以不算“再改第二处驱动逻辑”。
 
 ## 考虑过的其他方案
 

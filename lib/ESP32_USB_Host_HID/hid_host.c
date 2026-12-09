@@ -12,6 +12,9 @@
  *   address. Upstream matched the address alone, so two open devices behind
  *   a hub that both use EP 0x81 (a keyboard and a mouse) resolved to the
  *   wrong interface and hit the assert in in_xfer_done(), rebooting the chip.
+ * - hid_host_device_get_config_descriptor() is new: it returns the parent
+ *   device's active configuration descriptor, so the application can skip a
+ *   boot mouse interface on a device that also has a boot keyboard.
  */
 
 #ifdef __cplusplus
@@ -1287,6 +1290,20 @@ esp_err_t hid_host_device_get_raw_input_report_data(
   memcpy(data, iface->in_xfer->data_buffer, copied);
   *data_length = copied;
   return ESP_OK;
+}
+
+// PATCH(vendor): new accessor, see the file header.
+esp_err_t hid_host_device_get_config_descriptor(
+    hid_host_device_handle_t hid_dev_handle,
+    const usb_config_desc_t **config_desc) {
+  hid_iface_t *iface = get_iface_by_handle(hid_dev_handle);
+
+  HID_RETURN_ON_FALSE(iface, ESP_ERR_INVALID_STATE, "HID Interface not found");
+
+  HID_RETURN_ON_FALSE(config_desc, ESP_ERR_INVALID_ARG, "Wrong argument");
+
+  return usb_host_get_active_config_descriptor(iface->parent->dev_hdl,
+                                               config_desc);
 }
 
 // ------------------------ USB HID Host driver API ----------------------------

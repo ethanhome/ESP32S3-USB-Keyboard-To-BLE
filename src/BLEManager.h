@@ -34,10 +34,18 @@ public:
    */
   void sendKeyboardReport(const uint8_t *keys, uint8_t modifiers);
 
+  /**
+   * @brief Sends a mouse report; dropped while no computer is connected.
+   * @param buttons Button bits, button 1 in bit 0; only buttons 1-5 are sent.
+   * @param x, y, wheel Relative movement.
+   */
+  void sendMouseReport(uint8_t buttons, int8_t x, int8_t y, int8_t wheel);
+
 private:
   NimBLEServer *_server;
   NimBLEHIDDevice *_hid;
   NimBLECharacteristic *_keyboardInput;
+  NimBLECharacteristic *_mouseInput;
 
   /**
    * @brief Sets a unique MAC address derived from the base MAC and slot index.

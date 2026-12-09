@@ -13,6 +13,19 @@
 /** @brief Callback type for keyboard reports. */
 typedef void (*KeyboardReportCallback)(const uint8_t *data, size_t length);
 
+/**
+ * @brief Identifies one open mouse interface: USB address in the high byte,
+ * interface number in the low byte.
+ */
+typedef uint16_t MouseId;
+
+/** @brief Callback type for boot mouse reports. */
+typedef void (*MouseReportCallback)(MouseId mouse, const uint8_t *data,
+                                    size_t length);
+
+/** @brief Callback type for a mouse interface that went away. */
+typedef void (*MouseGoneCallback)(MouseId mouse);
+
 class USBManager {
 public:
   /**
@@ -29,8 +42,22 @@ public:
     _keyboardCb = cb;
   }
 
+  /** @brief Sets the callbacks for mouse reports and mouse disconnects. */
+  static void setMouseCallbacks(MouseReportCallback report,
+                                MouseGoneCallback gone) {
+    _mouseCb = report;
+    _mouseGoneCb = gone;
+  }
+
 private:
   static KeyboardReportCallback _keyboardCb;
+  static MouseReportCallback _mouseCb;
+  static MouseGoneCallback _mouseGoneCb;
+
+  /** @brief Opens and starts one interface the bridge uses. */
+  static void openInterface(hid_host_device_handle_t hid_device_handle,
+                            const hid_host_dev_params_t &dev_params,
+                            bool isKeyboard);
 
   static void usb_lib_task(void *arg);
   static void hid_host_task(void *pvParameters);

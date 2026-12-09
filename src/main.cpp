@@ -8,8 +8,8 @@ void setup() {
 
   Serial.println();
   Serial.println("╔════════════════════════════════════════════════╗");
-  Serial.println("║  ESP32-S3 USB to BLE Keyboard Bridge           ║");
-  Serial.println("║  Supports keyboard + multi-device              ║");
+  Serial.println("║  ESP32-S3 USB to BLE Keyboard & Mouse Bridge   ║");
+  Serial.println("║  Supports keyboard + mouse + multi-device      ║");
   Serial.println("╚════════════════════════════════════════════════╝");
   Serial.println();
 

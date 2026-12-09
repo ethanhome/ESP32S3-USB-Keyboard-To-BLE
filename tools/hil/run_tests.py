@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Hardware-in-the-loop test: inject keyboard reports over the board's serial
-port and check what this Mac receives over BLE. See tools/hil/README.md.
+"""Hardware-in-the-loop test: inject keyboard and mouse reports over the
+board's serial port and check what this Mac receives over BLE. See
+tools/hil/README.md.
 
 Run with PlatformIO's Python, which already has pyserial:
     ~/.platformio/penv/bin/python tools/hil/run_tests.py [--flash]
@@ -31,6 +32,9 @@ F16 = 0x6B
 SCROLL_LOCK, KEY_L, KEY_1 = 0x47, 0x0F, 0x1E
 LEFT_SHIFT = 0xE1
 MOD_LEFT_SHIFT = 0x02
+# Mouse button 5 ("forward") is the test button: a left or right click would
+# land on whatever is under the cursor if the bridge cannot be seized.
+BUTTON_5 = 0x10
 
 QUIET_S = 1.0  # how long "nothing arrives" is watched for
 EVENT_TIMEOUT_S = 3.0
@@ -54,6 +58,7 @@ class Board:
 
     def __init__(self, port, verbose):
         self.lines = queue.Queue()
+        self.history = []  # every line since the port was opened
         self.verbose = verbose
         self.port = serial.Serial()
         self.port.port = port
@@ -78,6 +83,7 @@ class Board:
                 line = raw.decode(errors="replace").rstrip()
                 if self.verbose:
                     print(f"    board| {line}")
+                self.history.append(line)
                 self.lines.put(line)
 
     def drain(self):
@@ -100,10 +106,22 @@ class Board:
                 return match
         raise Failure(f"board never printed /{pattern}/")
 
+    def seen(self, pattern, timeout=EVENT_TIMEOUT_S):
+        """Like expect(), but also matches lines printed before, back to when
+        the port was opened."""
+        if any(re.search(pattern, line) for line in self.history):
+            return
+        self.expect(pattern, timeout)
+
     def key(self, modifiers=0, *keys):
         codes = list(keys) + [0] * (6 - len(keys))
         self.send("key " + " ".join(f"{b:02X}" for b in [modifiers] + codes))
         self.expect(r"^\[Serial\] key ")
+
+    def mouse(self, buttons=0, x=0, y=0, wheel=0):
+        """Injects one mouse report; x, y and wheel are signed."""
+        self.send("mouse " + " ".join(f"{b & 0xFF:02X}" for b in [buttons, x, y, wheel]))
+        self.expect(r"^\[Serial\] mouse ")
 
     def close(self):
         self.port.close()
@@ -148,9 +166,10 @@ class Observer:
         raise Failure("the bridge never showed up as a keyboard on this Mac "
                       "(not connected, or no Input Monitoring permission)")
 
-    def keys(self, count, timeout=EVENT_TIMEOUT_S):
-        """Collects the next `count` key changes, then watches a moment longer
-        so extra changes are caught too."""
+    def changes(self, count, timeout=EVENT_TIMEOUT_S):
+        """Collects the next `count` input changes (see down(), up(), button()
+        and move()), then watches a moment longer so extra changes are caught
+        too."""
         changes = []
         deadline = time.time() + timeout
         while True:
@@ -159,8 +178,13 @@ class Observer:
                 event = self.events.get(timeout=max(wait, 0))
             except queue.Empty:
                 return changes
-            if event["event"] == "key":
-                changes.append((event["usage"], event["down"]))
+            kind = event["event"]
+            if kind == "key":
+                changes.append(("key", event["usage"], event["down"]))
+            elif kind == "button":
+                changes.append(("button", event["button"], event["down"]))
+            elif kind == "move":
+                changes.append(("move", event["axis"], event["value"]))
 
     def close(self):
         self.process.terminate()
@@ -177,25 +201,44 @@ def build_observer():
 
 
 def down(usage):
-    return (usage, True)
+    return ("key", usage, True)
 
 
 def up(usage):
-    return (usage, False)
+    return ("key", usage, False)
 
 
-def check(mac, label, expected):
-    """Compares the next key changes with `expected`; changes caused by one
-    report may arrive in any order, so each step is compared as a set."""
-    observed = mac.keys(len(expected), timeout=EVENT_TIMEOUT_S if expected else QUIET_S)
-    if sorted(observed) != sorted(expected):
+def button(number, is_down):
+    return ("button", number, is_down)
+
+
+def move(axis, value):
+    return ("move", axis, value)
+
+
+def check(mac, label, expected, ordered=False):
+    """Compares the next input changes with `expected`. Changes caused by one
+    report may arrive in any order, so by default a step is compared as a set;
+    `ordered` is for steps that span several reports."""
+    observed = mac.changes(len(expected),
+                           timeout=EVENT_TIMEOUT_S if expected else QUIET_S)
+    same = observed == expected if ordered else sorted(observed) == sorted(expected)
+    if not same:
         raise Failure(f"{label}: expected {fmt(expected)}, observed {fmt(observed)}")
 
 
 def fmt(changes):
     if not changes:
         return "nothing"
-    return ", ".join(f"{u:#04x} {'down' if d else 'up'}" for u, d in changes)
+
+    def one(change):
+        kind, what, value = change
+        if kind == "key":
+            return f"{what:#04x} {'down' if value else 'up'}"
+        if kind == "button":
+            return f"button {what} {'down' if value else 'up'}"
+        return f"{what} {value:+d}"
+    return ", ".join(one(c) for c in changes)
 
 
 # --- Tests -----------------------------------------------------------------
@@ -237,12 +280,45 @@ def test_input_lock_blocks_injection(board, mac):
     check(mac, "F13 release after unlock", [up(F13)])
 
 
+def test_mouse_reports_arrive(board, mac):
+    board.send("inject off")
+    board.expect(r"\[Serial\] inject off")
+    board.send("mouse 00 05 00 00")
+    board.expect(r"mouse refused: inject is off")
+    check(mac, "refused mouse", [])
+    board.send("inject on")
+    board.expect(r"INJECT ON")
+
+    board.mouse(0, 5, -5)
+    check(mac, "move", [move("x", 5), move("y", -5)])
+    board.mouse(0, -5, 5)
+    check(mac, "move back", [move("x", -5), move("y", 5)])
+    board.mouse(0, 0, 0, 1)
+    check(mac, "wheel", [move("wheel", 1)])
+    board.mouse(0, 0, 0, -1)
+    check(mac, "wheel back", [move("wheel", -1)])
+    board.mouse(BUTTON_5)
+    check(mac, "button press", [button(5, True)])
+    board.mouse(0)
+    check(mac, "button release", [button(5, False)])
+
+
+def test_usb_interfaces(board, mac):
+    # Logged while the board boots, which opening the port causes on this Mac.
+    # Hub devices may enumerate a few seconds after READY.
+    board.seen(r"\[USB\] Skipping mouse interface .*: its device also has a boot "
+               r"keyboard", timeout=10)
+    board.seen(r"\[USB\] Mouse input started", timeout=10)
+
+
 def test_inject_off_releases_held_keys(board, mac):
     board.key(0, F13)
     check(mac, "F13 press", [down(F13)])
+    board.mouse(BUTTON_5)
+    check(mac, "button press", [button(5, True)])
     board.send("inject off")
     board.expect(r"\[Serial\] inject off")
-    check(mac, "inject off", [up(F13)])
+    check(mac, "inject off", [up(F13), button(5, False)])
     board.send("inject on")
     board.expect(r"INJECT ON")
 
@@ -250,9 +326,14 @@ def test_inject_off_releases_held_keys(board, mac):
 def make_switch_test(home, target):
     def test_switch_sends_signal_key(board, mac):
         signal = F16 + target - 1
+        board.mouse(BUTTON_5)
+        check(mac, "button press", [button(5, True)])
         board.send(f"switch {target}")
         board.expect(rf"\[Serial\] switch {target}")
-        check(mac, f"switch {target}", [down(signal), up(signal)])
+        # The computer being left must not stay dragging: the mouse button is
+        # released before the signal key.
+        check(mac, f"switch {target}",
+              [button(5, False), down(signal), up(signal)], ordered=True)
         # The board restarts on the target slot; bring it back for the next run.
         board.expect(rf"\[Config\] Starting on device slot {target}", timeout=15)
         mac.drain()
@@ -296,6 +377,9 @@ def main():
     parser.add_argument("--skip-switch", action="store_true",
                         help="skip the switch test (it restarts the board twice and "
                              "pauses monctl on this Mac)")
+    parser.add_argument("--skip-usb", action="store_true",
+                        help="skip the USB interface test (needs the Cherry keyboard "
+                             "and a mouse on the hub)")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="print every board line and observer event")
     args = parser.parse_args()
@@ -333,7 +417,10 @@ def main():
         mac.drain()
 
         tests = [test_key_refused_while_inject_off]
-        injected = [test_plain_keys_arrive, test_input_lock_blocks_injection,
+        if not args.skip_usb:
+            tests.insert(0, test_usb_interfaces)
+        injected = [test_plain_keys_arrive, test_mouse_reports_arrive,
+                    test_input_lock_blocks_injection,
                     test_inject_off_releases_held_keys]
         if not args.skip_switch:
             target = args.switch_to or (1 if home != 1 else 2)
@@ -380,9 +467,10 @@ def run(test, board, mac):
     try:
         test(board, mac)
     except Failure as error:
-        # Leave no key held for the next test.
+        # Leave no key or button held for the next test.
         try:
             board.key(0)
+            board.mouse(0)
         except Failure:
             pass
         return [(test.__name__, str(error))]
