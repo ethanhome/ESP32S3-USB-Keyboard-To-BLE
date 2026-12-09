@@ -83,17 +83,17 @@ keyboard, including the signal key and the restart. The firmware echoes
 `[Serial] unknown command`; blank lines are ignored. There are no other
 commands, and the serial port cannot type arbitrary keys: with
 `ENABLE_DEVICE_SWITCHING` off, `switch N` is refused as an unknown command too.
-While the keyboard is locked, `switch N` is refused with `[Serial] keyboard locked`.
+While Input Lock is on, `switch N` is refused with `[Serial] keyboard locked`.
 
 Opening the port may reset the board, depending on the host's serial driver, so
 keep it open for a whole test run.
 
-Unit tests for the command parser and the keyboard lock run on the host:
+Unit tests for the command parser and Input Lock run on the host:
 `pio test -e native`.
 
-## Keyboard Lock
+## Input Lock
 
-Press **Scroll Lock + L** to lock the keyboard, for example so a child can bang
+Press **Scroll Lock + L** to turn on Input Lock, for example so a child can bang
 on it without typing anything. Press it again to unlock.
 
 - While locked, no key reaches the computer. Scroll Lock + 1/2/3 does not switch
@@ -107,11 +107,11 @@ on it without typing anything. Press it again to unlock.
 - The LED on GPIO 2 shows the state: on for 1 second when locking, two quick
   flashes when unlocking, and one short flash for every key pressed while
   locked.
-- The lock is not saved. A restart or power loss unlocks the keyboard.
+- The lock is not saved. A restart or power loss turns Input Lock off.
 - When locking, the first key of the combo still reaches the computer before
   the second is pressed: Scroll Lock toggles the computer's Scroll Lock state
   (as with slot switching), and pressing L first types an "l".
-- Set `ENABLE_KEYBOARD_LOCK` to `false` in `src/Config.h` to turn the feature off.
+- Set `ENABLE_INPUT_LOCK` to `false` in `src/Config.h` to turn the feature off.
 
 ## USB Keyboard Power
 

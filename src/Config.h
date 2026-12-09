@@ -29,8 +29,8 @@
 /** @brief Key combo for device switching: Scroll Lock + number key */
 #define ENABLE_DEVICE_SWITCHING true
 
-/** @brief Key combo for Keyboard Lock: Scroll Lock + L locks and unlocks */
-#define ENABLE_KEYBOARD_LOCK true
+/** @brief Key combo for Input Lock: Scroll Lock + L locks and unlocks */
+#define ENABLE_INPUT_LOCK true
 
 /**
  * @brief LED feedback pin (blinks to show current slot)

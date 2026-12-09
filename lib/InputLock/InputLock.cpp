@@ -1,9 +1,9 @@
-#include "KeyboardLock.h"
+#include "InputLock.h"
 #include <string.h>
 
 namespace {
-constexpr uint8_t SCROLL_LOCK = KeyboardLock::KEY_SCROLL_LOCK;
-constexpr uint8_t KEY_L = KeyboardLock::KEY_L;
+constexpr uint8_t SCROLL_LOCK = InputLock::KEY_SCROLL_LOCK;
+constexpr uint8_t KEY_L = InputLock::KEY_L;
 
 bool contains(const uint8_t *keys, uint8_t key) {
   for (int i = 0; i < 6; i++)
@@ -13,7 +13,7 @@ bool contains(const uint8_t *keys, uint8_t key) {
 }
 
 // Exactly Scroll Lock and L, nothing else: a child mashing several keys at
-// once must not unlock the keyboard.
+// once must not unlock.
 bool isLockCombo(const uint8_t *keys, uint8_t modifiers) {
   int pressed = 0;
   for (int i = 0; i < 6; i++)
@@ -31,8 +31,8 @@ bool isComboPrefix(const uint8_t *keys, uint8_t modifiers) {
 }
 } // namespace
 
-KeyboardLock::Action KeyboardLock::onReport(const uint8_t *keys,
-                                            uint8_t modifiers) {
+InputLock::Action InputLock::onReport(const uint8_t *keys,
+                                      uint8_t modifiers) {
   // Holding the combo, or releasing extra keys down to it, is not a new press.
   const bool canPressCombo = isComboPrefix(_lastKeys, _lastModifiers);
   bool newPress = (modifiers & ~_lastModifiers) != 0;

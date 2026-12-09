@@ -16,7 +16,7 @@ constexpr size_t SERIAL_LINE_MAX = 32;
 uint8_t Bridge::_currentSlot = 0;
 BLEManager Bridge::_bleManager;
 Preferences Bridge::_preferences;
-KeyboardLock Bridge::_keyboardLock;
+InputLock Bridge::_inputLock;
 LedPattern Bridge::_ledPattern;
 bool Bridge::_ledOn = false;
 std::atomic<int> Bridge::_pendingLed{-1};
@@ -101,8 +101,8 @@ void Bridge::pollSerialCommand() {
         Serial.println("[Serial] unknown command");
         break;
       }
-      // A locked keyboard ignores the switch combo, so say why nothing happens.
-      if (ENABLE_KEYBOARD_LOCK && _keyboardLock.isLocked()) {
+      // Input Lock ignores the switch combo, so say why nothing happens.
+      if (ENABLE_INPUT_LOCK && _inputLock.isLocked()) {
         Serial.println("[Serial] keyboard locked");
         break;
       }
@@ -207,7 +207,7 @@ void Bridge::onKeyboardReport(const uint8_t *data, size_t length) {
   hid_keyboard_input_report_boot_t *kb_report =
       (hid_keyboard_input_report_boot_t *)data;
 
-  if (applyKeyboardLock(kb_report->key, kb_report->modifier.val))
+  if (applyInputLock(kb_report->key, kb_report->modifier.val))
     return;
 
   // Check for device switching combo
@@ -236,30 +236,30 @@ void Bridge::requestLed(LedPattern::Kind kind) {
   }
 }
 
-bool Bridge::applyKeyboardLock(const uint8_t *keys, uint8_t modifiers) {
-  if (!ENABLE_KEYBOARD_LOCK)
+bool Bridge::applyInputLock(const uint8_t *keys, uint8_t modifiers) {
+  if (!ENABLE_INPUT_LOCK)
     return false;
 
-  switch (_keyboardLock.onReport(keys, modifiers)) {
-  case KeyboardLock::Forward:
+  switch (_inputLock.onReport(keys, modifiers)) {
+  case InputLock::Forward:
     return false;
-  case KeyboardLock::Lock: {
+  case InputLock::Lock: {
     // Keys forwarded before the combo, such as Scroll Lock or a held Shift,
     // would otherwise stay down on the computer for the whole lock.
     const uint8_t release[6] = {0};
     _bleManager.sendKeyboardReport(release, 0);
-    Serial.println("[Lock] Keyboard locked");
+    Serial.println("[Lock] Input locked");
     requestLed(LedPattern::Locked);
     return true;
   }
-  case KeyboardLock::Unlock:
-    Serial.println("[Lock] Keyboard unlocked");
+  case InputLock::Unlock:
+    Serial.println("[Lock] Input unlocked");
     requestLed(LedPattern::Unlocked);
     return true;
-  case KeyboardLock::BlockAndFlash:
+  case InputLock::BlockAndFlash:
     requestLed(LedPattern::KeyPress);
     return true;
-  case KeyboardLock::Block:
+  case InputLock::Block:
     return true;
   }
   return true;
