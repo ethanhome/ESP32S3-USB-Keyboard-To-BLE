@@ -2,6 +2,16 @@
  * SPDX-FileCopyrightText: 2022-2023 Espressif Systems (Shanghai) CO LTD
  *
  * SPDX-License-Identifier: Apache-2.0
+ *
+ * Vendored from https://github.com/esp32beans/ESP32_USB_Host_HID
+ * at commit e5cc02275155ddfa8a3d087a8094a865b5d07b17.
+ * See docs/adr/0001-vendor-esp32-usb-host-hid.md.
+ *
+ * Local patches (search for "PATCH(vendor)"):
+ * - get_interface_by_ep() matches the parent device as well as the endpoint
+ *   address. Upstream matched the address alone, so two open devices behind
+ *   a hub that both use EP 0x81 (a keyboard and a mouse) resolved to the
+ *   wrong interface and hit the assert in in_xfer_done(), rebooting the chip.
  */
 
 #ifdef __cplusplus
@@ -209,17 +219,19 @@ static inline hid_device_t *get_hid_device_from_context(usb_transfer_t *xfer) {
 }
 
 /**
- * @brief Get HID Interface pointer by Endpoint address
+ * @brief Get HID Interface pointer by device and Endpoint address
  *
+ * @param[in] dev          Device that owns the endpoint
  * @param[in] ep_addr      Endpoint address
  * @return hid_iface_t     Pointer to HID Interface configuration structure
  */
-static hid_iface_t *get_interface_by_ep(uint8_t ep_addr) {
+static hid_iface_t *get_interface_by_ep(hid_device_t *dev, uint8_t ep_addr) {
   hid_iface_t *interface = NULL;
 
   HID_ENTER_CRITICAL();
   STAILQ_FOREACH(interface, &s_hid_driver->hid_ifaces_tailq, tailq_entry) {
-    if (ep_addr == interface->ep_in) {
+    // PATCH(vendor): endpoint addresses repeat across devices; match the device too.
+    if (ep_addr == interface->ep_in && dev == interface->parent) {
       HID_EXIT_CRITICAL();
       return interface;
     }
@@ -701,7 +713,9 @@ static esp_err_t hid_host_disable_interface(hid_iface_t *iface) {
 static void in_xfer_done(usb_transfer_t *in_xfer) {
   assert(in_xfer);
 
-  hid_iface_t *iface = get_interface_by_ep(in_xfer->bEndpointAddress);
+  // PATCH(vendor): pass the transfer's device so the lookup can match it.
+  hid_iface_t *iface = get_interface_by_ep(
+      get_hid_device_from_context(in_xfer), in_xfer->bEndpointAddress);
   assert(iface);
 
   // Interfaces' parent device should be the same as the hid_device in context
