@@ -61,7 +61,8 @@ private:
 
   /**
    * @brief Callback for boot mouse reports: buttons, X, Y and, when the report
-   * is long enough, the wheel. Never switches slots.
+   * is long enough, the wheel. Dropped while Input Lock is on; never switches
+   * slots, locks or unlocks.
    */
   static void onMouseReport(MouseId mouse, const uint8_t *data, size_t length);
 
@@ -135,6 +136,20 @@ private:
    * @return true if the report must not be processed further.
    */
   static bool applyInputLock(const uint8_t *keys, uint8_t modifiers);
+
+  /**
+   * @brief Applies Input Lock to a mouse report's button byte. Must be called
+   * without holding _mouseMutex.
+   * @return true if the report must be dropped.
+   */
+  static bool applyInputLockToMouse(uint8_t buttons);
+
+  /**
+   * @brief Carries out what Input Lock decided: on Lock releases every key and
+   * mouse button on the computer, and requests the matching LED pattern.
+   * @return true if the report must not be processed further.
+   */
+  static bool actOnInputLock(InputLock::Action action);
 
   /** @brief Asks the loop task to play an LED pattern (USB task safe). */
   static void requestLed(LedPattern::Kind kind);

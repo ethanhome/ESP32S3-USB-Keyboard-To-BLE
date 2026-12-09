@@ -56,7 +56,7 @@ wheel all work.
   releases that button on the computer.
 - The serial log prints one line when a mouse starts working
   (`[USB] Mouse input started`) and one when it is unplugged, never per report.
-- Input Lock does not block the mouse yet.
+- Input Lock blocks the mouse too (see [Input Lock](#input-lock)).
 - Set `ENABLE_MOUSE` to `false` in `src/Config.h` to stop opening mice. The
   Bluetooth description always includes the mouse, so turning this off or on
   again never requires pairing again.
@@ -150,7 +150,8 @@ inject off
   `mouseN gone` acts as if that mouse were unplugged.
 - Injected reports take the same path as reports from the USB keyboard or
   mouse, so Input Lock, the Lock Combo and the Switch Combo all apply to
-  injected keys; while locked no injected key reaches the computer.
+  injected keys and mouse reports; while locked none of them reaches the
+  computer.
 - While injection is off, `key` and `mouse` are refused with
   `[Serial] key refused: inject is off, send "inject on"` (or `mouse refused`).
 
@@ -169,17 +170,22 @@ the choice of USB interfaces run on the host:
 Press **Scroll Lock + L** to turn on Input Lock, for example so a child can bang
 on it without typing anything. Press it again to unlock.
 
-- While locked, no key reaches the computer. Scroll Lock + 1/2/3 does not switch
-  slots either.
-- Locking releases every key on the computer, so nothing stays held down.
+- While locked, no key reaches the computer, and neither does any mouse
+  movement, click or wheel turn. Scroll Lock + 1/2/3 does not switch slots
+  either.
+- Locking releases every key and mouse button on the computer, so nothing stays
+  held down or dragging.
+- Only the Lock Combo on the keyboard locks and unlocks; the mouse never does.
+  After unlocking, mouse reports go through as usual, including a button that
+  was held all along.
 - The combo must be exactly Scroll Lock and L, in either order, with no other
   key or modifier held. Mashing many keys at once does not unlock, and neither
   does letting go of extra keys until only Scroll Lock and L remain.
 - After unlocking, keys stay blocked until both Scroll Lock and L are released,
   so neither reaches the computer.
 - The LED on GPIO 2 shows the state: on for 1 second when locking, two quick
-  flashes when unlocking, and one short flash for every key pressed while
-  locked.
+  flashes when unlocking, and one short flash for every key or mouse button
+  pressed while locked. Moving the mouse or turning the wheel does not flash.
 - The lock is not saved. A restart or power loss turns Input Lock off.
 - When locking, the first key of the combo still reaches the computer before
   the second is pressed: Scroll Lock toggles the computer's Scroll Lock state

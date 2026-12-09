@@ -348,6 +348,11 @@ void Bridge::onMouseReport(MouseId mouse, const uint8_t *data, size_t length) {
   // sent by the loop (sendMouseReports).
   if (length < 3)
     return;
+  // Decided before taking _mouseMutex, which locking Input Lock also takes.
+  // Injected reports run on the loop task, so a report forwarded here can
+  // still land after a lock from the USB task; acceptable for a test path.
+  if (applyInputLockToMouse(data[0]))
+    return;
   const int8_t wheel = length >= 4 ? static_cast<int8_t>(data[3]) : 0;
   MouseLock lock(_mouseMutex);
   _mouseMerger.onReport(mouse, data[0], static_cast<int8_t>(data[1]),
@@ -356,7 +361,9 @@ void Bridge::onMouseReport(MouseId mouse, const uint8_t *data, size_t length) {
 
 void Bridge::onMouseGone(MouseId mouse) {
   // Its buttons count as released; if that changes what the computer holds,
-  // the merger queues the release report.
+  // the merger queues the release report. Not blocked by Input Lock: locking
+  // cleared the merger, and blocked reports never reach it, so a mouse gone
+  // while locked releases nothing.
   MouseLock lock(_mouseMutex);
   _mouseMerger.onGone(mouse);
 }
@@ -399,16 +406,30 @@ void Bridge::requestLed(LedPattern::Kind kind) {
 bool Bridge::applyInputLock(const uint8_t *keys, uint8_t modifiers) {
   if (!ENABLE_INPUT_LOCK)
     return false;
+  return actOnInputLock(_inputLock.onReport(keys, modifiers));
+}
 
-  switch (_inputLock.onReport(keys, modifiers)) {
+bool Bridge::applyInputLockToMouse(uint8_t buttons) {
+  if (!ENABLE_INPUT_LOCK)
+    return false;
+  return actOnInputLock(_inputLock.onMouseReport(buttons));
+}
+
+bool Bridge::actOnInputLock(InputLock::Action action) {
+  switch (action) {
   case InputLock::Forward:
     return false;
   case InputLock::Lock: {
-    // Keys forwarded before the combo, such as Scroll Lock or a held Shift,
-    // would otherwise stay down on the computer for the whole lock.
+    // Flushed before sending: NimBLE's debug log for those sends would
+    // otherwise land inside this line, which the HIL test waits for.
+    Serial.println("[Lock] Input locked");
+    Serial.flush();
+    // Keys and mouse buttons forwarded before the combo, such as Scroll Lock,
+    // a held Shift or a drag, would otherwise stay down on the computer for
+    // the whole lock.
     const uint8_t release[6] = {0};
     _bleManager.sendKeyboardReport(release, 0);
-    Serial.println("[Lock] Input locked");
+    releaseMouse();
     requestLed(LedPattern::Locked);
     return true;
   }

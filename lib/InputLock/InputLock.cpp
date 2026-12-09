@@ -60,3 +60,12 @@ InputLock::Action InputLock::onReport(const uint8_t *keys,
     return newPress ? BlockAndFlash : Block;
   return Forward;
 }
+
+InputLock::Action InputLock::onMouseReport(uint8_t buttons) {
+  // Tracked while unlocked too, so a button held into the lock is not a press.
+  const bool newPress = (buttons & ~_lastMouseButtons) != 0;
+  _lastMouseButtons = buttons;
+  if (!_locked)
+    return Forward;
+  return newPress ? BlockAndFlash : Block;
+}

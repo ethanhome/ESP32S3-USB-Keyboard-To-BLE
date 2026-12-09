@@ -292,23 +292,68 @@ def test_plain_keys_arrive(board, mac):
     check(mac, "Shift+F19 release", [up(LEFT_SHIFT), up(F19)])
 
 
-def test_input_lock_blocks_injection(board, mac):
+def lock_input(board):
     board.key(0, SCROLL_LOCK, KEY_L)
     board.expect(r"\[Lock\] Input locked")
+    # Locking sends two release reports; NimBLE's debug log for them would
+    # otherwise land inside the next echo.
+    time.sleep(0.3)
     board.key(0)
+
+
+def unlock_input(board):
+    board.key(0, SCROLL_LOCK, KEY_L)
+    board.expect(r"\[Lock\] Input unlocked")
+    board.key(0)
+
+
+def test_input_lock_blocks_injection(board, mac):
+    lock_input(board)
     check(mac, "lock combo", [])
     board.key(0, F13)
     board.key(0)
     check(mac, "F13 while locked", [])
 
-    board.key(0, SCROLL_LOCK, KEY_L)
-    board.expect(r"\[Lock\] Input unlocked")
-    board.key(0)
+    unlock_input(board)
     check(mac, "unlock combo", [])
     board.key(0, F13)
     check(mac, "F13 after unlock", [down(F13)])
     board.key(0)
     check(mac, "F13 release after unlock", [up(F13)])
+
+
+def test_input_lock_blocks_mouse(board, mac):
+    lock_input(board)
+    check(mac, "lock combo", [])
+    board.mouse(0, 5, -5)
+    board.mouse(0, -5, 5)
+    board.mouse(0, 0, 0, 1)
+    board.mouse(0, 0, 0, -1)
+    board.mouse(BUTTON_5)
+    board.mouse(0)
+    check(mac, "mouse while locked", [])
+
+    unlock_input(board)
+    check(mac, "unlock combo", [])
+    board.mouse(0, 5, -5)
+    check(mac, "move after unlock", [move("x", 5), move("y", -5)])
+    board.mouse(0, -5, 5)
+    check(mac, "move back after unlock", [move("x", -5), move("y", 5)])
+    board.mouse(BUTTON_5)
+    check(mac, "button press after unlock", [button(5, True)])
+    board.mouse(0)
+    check(mac, "button release after unlock", [button(5, False)])
+
+
+def test_locking_releases_mouse_buttons(board, mac):
+    board.mouse(BUTTON_5)
+    check(mac, "button press", [button(5, True)])
+    lock_input(board)
+    check(mac, "lock combo", [button(5, False)])
+    board.mouse(0)
+    check(mac, "button release while locked", [])
+    unlock_input(board)
+    check(mac, "unlock combo", [])
 
 
 def test_mouse_reports_arrive(board, mac):
@@ -482,6 +527,8 @@ def main():
                     test_fast_movement_is_not_lost,
                     test_gone_mouse_releases_its_buttons,
                     test_input_lock_blocks_injection,
+                    test_input_lock_blocks_mouse,
+                    test_locking_releases_mouse_buttons,
                     test_inject_off_releases_held_keys]
         if not args.skip_switch:
             target = args.switch_to or (1 if home != 1 else 2)
