@@ -10,6 +10,9 @@ constexpr uint8_t SIGNAL_FIRST_KEY = HID_KEY_F16;
 constexpr uint32_t SIGNAL_PRESS_MS = 30;
 // Longest serial line kept; longer lines are rejected as unknown commands.
 constexpr size_t SERIAL_LINE_MAX = 32;
+// Mouse id for injected reports; real mice have a USB address of at most 127
+// in the high byte, so this never collides with one.
+constexpr MouseId INJECTED_MOUSE = 0xFFFF;
 } // namespace
 
 uint8_t Bridge::_currentSlot = 0;
@@ -19,6 +22,7 @@ InputLock Bridge::_inputLock;
 LedPattern Bridge::_ledPattern;
 SerialInject Bridge::_serialInject;
 bool Bridge::_injectedKeysHeld = false;
+bool Bridge::_injectedButtonsHeld = false;
 bool Bridge::_ledOn = false;
 std::atomic<int> Bridge::_pendingLed{-1};
 
@@ -46,6 +50,7 @@ void Bridge::begin() {
 
   // 4. Init USB
   USBManager::setKeyboardCallback(onKeyboardReport);
+  USBManager::setMouseCallbacks(onMouseReport, onMouseGone);
   USBManager::begin();
 }
 
@@ -121,9 +126,9 @@ void Bridge::runSerialCommand(const SerialCommand &cmd) {
     break;
   case SerialCommand::InjectOn:
     _serialInject.turnOn(millis());
-    Serial.printf("[Serial] !!! INJECT ON: serial \"key\" commands now type "
-                  "on the computer (off on restart, after %lu min without "
-                  "injection, or \"inject off\") !!!\n",
+    Serial.printf("[Serial] !!! INJECT ON: serial \"key\" and \"mouse\" "
+                  "commands now reach the computer (off on restart, after "
+                  "%lu min without injection, or \"inject off\") !!!\n",
                   static_cast<unsigned long>(SerialInject::IDLE_TIMEOUT_MS /
                                              60000UL));
     break;
@@ -132,6 +137,9 @@ void Bridge::runSerialCommand(const SerialCommand &cmd) {
     break;
   case SerialCommand::Key:
     injectKeyboardReport(cmd);
+    break;
+  case SerialCommand::Mouse:
+    injectMouseReport(cmd);
     break;
   case SerialCommand::Unknown:
     Serial.println("[Serial] unknown command");
@@ -161,17 +169,37 @@ void Bridge::injectKeyboardReport(const SerialCommand &cmd) {
   onKeyboardReport(reinterpret_cast<const uint8_t *>(&report), sizeof(report));
 }
 
+void Bridge::injectMouseReport(const SerialCommand &cmd) {
+  if (!_serialInject.accept(millis())) {
+    Serial.println("[Serial] mouse refused: inject is off, send \"inject on\"");
+    return;
+  }
+  Serial.printf("[Serial] mouse %02X %d %d %d\n", cmd.buttons, cmd.x, cmd.y,
+                cmd.wheel);
+  // Same entry as the USB mouse callback, as one more mouse.
+  const uint8_t report[4] = {cmd.buttons, static_cast<uint8_t>(cmd.x),
+                             static_cast<uint8_t>(cmd.y),
+                             static_cast<uint8_t>(cmd.wheel)};
+  _injectedButtonsHeld = cmd.buttons != 0;
+  onMouseReport(INJECTED_MOUSE, report, sizeof(report));
+}
+
 void Bridge::turnInjectOff(const char *reason) {
   _serialInject.turnOff();
   Serial.printf("[Serial] inject off (%s)\n", reason);
-  if (!_injectedKeysHeld)
-    return;
-  // Only when injection left a key down, so a real keyboard's held keys are
-  // not released by a routine "inject off".
-  _injectedKeysHeld = false;
-  const hid_keyboard_input_report_boot_t release = {};
-  onKeyboardReport(reinterpret_cast<const uint8_t *>(&release),
-                   sizeof(release));
+  // Only when injection left a key or button down, so a routine "inject off"
+  // does not release a real keyboard's held keys. Until reports from several
+  // mice are merged, releasing the injected mouse releases every mouse button.
+  if (_injectedKeysHeld) {
+    _injectedKeysHeld = false;
+    const hid_keyboard_input_report_boot_t release = {};
+    onKeyboardReport(reinterpret_cast<const uint8_t *>(&release),
+                     sizeof(release));
+  }
+  if (_injectedButtonsHeld) {
+    _injectedButtonsHeld = false;
+    onMouseGone(INJECTED_MOUSE);
+  }
 }
 
 void Bridge::pressSwitchCombo(uint8_t slot) {
@@ -211,8 +239,10 @@ void Bridge::switchToSlot(uint8_t slot) {
   Serial.printf("[BLE] Switching from slot %d to slot %d\n", _currentSlot + 1,
                 slot + 1);
 
-  // 1. Tell the current computer where the keyboard is going. This comes first
-  // so the notification has the rest of this function to reach the host.
+  // 1. Release mouse buttons on the computer being left, so it is not stuck
+  // dragging; then tell it where the keyboard is going. Both come first so
+  // the notifications have the rest of this function to reach the host.
+  releaseMouse();
   sendSwitchSignal(slot);
 
   // 2. Save current BLE bonds
@@ -280,6 +310,24 @@ void Bridge::onKeyboardReport(const uint8_t *data, size_t length) {
   // Forward to BLE
   _bleManager.sendKeyboardReport(kb_report->key, kb_report->modifier.val);
 }
+
+void Bridge::onMouseReport(MouseId, const uint8_t *data, size_t length) {
+  // Boot mouse report: buttons, X, Y, and the wheel if the mouse sends it.
+  // Not logged: a moving mouse sends about 100 reports a second.
+  if (length < 3)
+    return;
+  const int8_t wheel = length >= 4 ? static_cast<int8_t>(data[3]) : 0;
+  _bleManager.sendMouseReport(data[0], static_cast<int8_t>(data[1]),
+                              static_cast<int8_t>(data[2]), wheel);
+}
+
+void Bridge::onMouseGone(MouseId) {
+  // Reports are forwarded one by one, so a mouse unplugged mid-drag would
+  // leave its button held on the computer.
+  releaseMouse();
+}
+
+void Bridge::releaseMouse() { _bleManager.sendMouseReport(0, 0, 0, 0); }
 
 void Bridge::requestLed(LedPattern::Kind kind) {
   // A key flash must not overwrite a lock or unlock request the loop has not

@@ -3,8 +3,14 @@
 #include <esp_mac.h>
 
 namespace {
-// Report ID 1: modifier byte, reserved byte, six keyboard usage codes.
-uint8_t keyboardReportMap[] = {
+constexpr uint8_t KEYBOARD_REPORT_ID = 1;
+constexpr uint8_t MOUSE_REPORT_ID = 2;
+constexpr uint8_t MOUSE_BUTTON_MASK = 0x1F;
+
+// Fixed whatever ENABLE_MOUSE says: computers cache the report map when they
+// pair, so changing it would mean pairing every slot again.
+uint8_t reportMap[] = {
+    // Report ID 1: modifier byte, reserved byte, six keyboard usage codes.
     0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x01,
     0x05, 0x07, 0x19, 0xE0, 0x29, 0xE7, 0x15, 0x00,
     0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02,
@@ -13,7 +19,18 @@ uint8_t keyboardReportMap[] = {
     0x29, 0x05, 0x91, 0x02, 0x95, 0x01, 0x75, 0x03,
     0x91, 0x01, 0x95, 0x06, 0x75, 0x08, 0x15, 0x00,
     0x26, 0xFF, 0x00, 0x05, 0x07, 0x19, 0x00,
-    0x2A, 0xFF, 0x00, 0x81, 0x00, 0xC0};
+    0x2A, 0xFF, 0x00, 0x81, 0x00, 0xC0,
+    // Report ID 2: five button bits and three padding bits, then X, Y and
+    // wheel as signed 8-bit relative values. Five buttons leave room for side
+    // buttons without pairing again.
+    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x85, 0x02,
+    0x09, 0x01, 0xA1, 0x00,
+    0x05, 0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00,
+    0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02,
+    0x95, 0x01, 0x75, 0x03, 0x81, 0x01,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x09, 0x38,
+    0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x03,
+    0x81, 0x06, 0xC0, 0xC0};
 
 class ServerCallbacks : public NimBLEServerCallbacks {
   void onConnect(NimBLEServer *server, NimBLEConnInfo &info) override {
@@ -29,21 +46,29 @@ class ServerCallbacks : public NimBLEServerCallbacks {
   }
 } serverCallbacks;
 
-class KeyboardCallbacks : public NimBLECharacteristicCallbacks {
+class InputCallbacks : public NimBLECharacteristicCallbacks {
+public:
+  explicit InputCallbacks(const char *name) : _name(name) {}
+
+private:
+  const char *_name;
   void onSubscribe(NimBLECharacteristic *, NimBLEConnInfo &,
                    uint16_t value) override {
-    Serial.printf("[BLE] Keyboard notifications: %s\n",
+    Serial.printf("[BLE] %s notifications: %s\n", _name,
                   (value & 1) ? "enabled" : "disabled");
   }
   void onStatus(NimBLECharacteristic *, int code) override {
     if (code != 0)
-      Serial.printf("[BLE] Keyboard notification error: %d\n", code);
+      Serial.printf("[BLE] %s notification error: %d\n", _name, code);
   }
-} keyboardCallbacks;
+};
+InputCallbacks keyboardCallbacks("Keyboard");
+InputCallbacks mouseCallbacks("Mouse");
 } // namespace
 
 BLEManager::BLEManager()
-    : _server(nullptr), _hid(nullptr), _keyboardInput(nullptr) {}
+    : _server(nullptr), _hid(nullptr), _keyboardInput(nullptr),
+      _mouseInput(nullptr) {}
 
 void BLEManager::begin(uint8_t slot, const char *deviceName) {
   setUniqueMac(slot);
@@ -57,13 +82,17 @@ void BLEManager::begin(uint8_t slot, const char *deviceName) {
   _server->setCallbacks(&serverCallbacks);
   _server->advertiseOnDisconnect(true);
   _hid = new NimBLEHIDDevice(_server);
-  _keyboardInput = _hid->getInputReport(1);
+  _keyboardInput = _hid->getInputReport(KEYBOARD_REPORT_ID);
   _keyboardInput->setCallbacks(&keyboardCallbacks);
-  _hid->getOutputReport(1);
+  _hid->getOutputReport(KEYBOARD_REPORT_ID);
+  _mouseInput = _hid->getInputReport(MOUSE_REPORT_ID);
+  _mouseInput->setCallbacks(&mouseCallbacks);
   _hid->setManufacturer(DEVICE_MANUFACTURER);
-  _hid->setPnp(0x02, 0x05AC, 0x8210, 0x0100);
+  // Version 0x0200 since the mouse was added, hinting computers that cached
+  // the keyboard-only report map that the device changed.
+  _hid->setPnp(0x02, 0x05AC, 0x8210, 0x0200);
   _hid->setHidInfo(0x00, 0x01);
-  _hid->setReportMap(keyboardReportMap, sizeof(keyboardReportMap));
+  _hid->setReportMap(reportMap, sizeof(reportMap));
   _server->start();
   _hid->setBatteryLevel(BATTERY_LEVEL);
   NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
@@ -89,6 +118,20 @@ void BLEManager::sendKeyboardReport(const uint8_t *keys, uint8_t modifiers) {
   _keyboardInput->setValue(report, sizeof(report));
   if (!_keyboardInput->notify())
     Serial.println("[BLE] Keyboard report not sent (check pairing/subscription)");
+}
+
+void BLEManager::sendMouseReport(uint8_t buttons, int8_t x, int8_t y,
+                                 int8_t wheel) {
+  if (!isConnected())
+    return;
+
+  const uint8_t report[4] = {static_cast<uint8_t>(buttons & MOUSE_BUTTON_MASK),
+                             static_cast<uint8_t>(x), static_cast<uint8_t>(y),
+                             static_cast<uint8_t>(wheel)};
+  // Sent without setValue(): mouse reports come from both the USB task and the
+  // loop task, and the stored value would be shared between them. Not logged
+  // on failure: a mouse sends about 100 reports a second.
+  _mouseInput->notify(report, sizeof(report));
 }
 
 void BLEManager::setUniqueMac(uint8_t slot) {

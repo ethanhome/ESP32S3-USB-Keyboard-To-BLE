@@ -1,6 +1,6 @@
 # 板上自动化测试（串口注入 + Mac 观察者）
 
-不需要人在旁边按键：脚本通过板子的 COM 口往固件里注入键盘报告，同时在这台 Mac 上记录蓝牙那一端实际收到的按键，再逐步比对。
+不需要人在旁边按键：脚本通过板子的 COM 口往固件里注入键盘和鼠标报告，同时在这台 Mac 上记录蓝牙那一端实际收到的按键和鼠标事件，再逐步比对。
 
 ```bash
 ~/.platformio/penv/bin/python tools/hil/run_tests.py           # 用当前固件
@@ -20,11 +20,13 @@
 
 | 测试 | 做什么 | 期望 |
 |---|---|---|
+| `test_usb_interfaces` | 读板子开机时的串口日志 | Cherry 的鼠标接口被跳过（`Skipping mouse interface (...): its device also has a boot keyboard`），真实鼠标被打开（`Mouse input started`）。需要 Hub 上同时接着 Cherry 键盘和鼠标，否则用 `--skip-usb` 跳过 |
 | `test_key_refused_while_inject_off` | 不开注入就发 `key` | 串口回复拒绝原因，Mac 什么都收不到 |
 | `test_plain_keys_arrive` | 注入 F13，再注入 Shift+F19 | Mac 收到同样的按下和松开 |
+| `test_mouse_reports_arrive` | 不开注入时发 `mouse` 被拒；打开后注入移动、滚轮、按键 5 按下和松开 | Mac 收到同样的位移、滚轮和按键变化 |
 | `test_input_lock_blocks_injection` | 注入锁定组合键，再注入 F13；解锁后再注入 F13 | 锁定时什么都收不到，解锁后收到 |
-| `test_inject_off_releases_held_keys` | 注入 F13 按下后发 `inject off` | Mac 收到 F13 松开（关闭注入时固件补发松开） |
-| `test_switch_N_sends_signal_key` | 串口发 `switch N` | Mac 先收到对应的信号键按下和松开 |
+| `test_inject_off_releases_held_keys` | 注入 F13 按下和鼠标按键 5 按下后发 `inject off` | Mac 收到 F13 和按键 5 松开（关闭注入时固件补发松开） |
+| `test_switch_N_sends_signal_key` | 注入鼠标按键 5 按下，再发 `switch N` | Mac 依次收到按键 5 松开、对应的信号键按下和松开 |
 
 切换测试之后板子会重启到槽位 N。脚本再发 `switch <本机槽位>` 切回来，等这台 Mac 重新连上，所以可以反复跑。切回来时，槽位 N 的电脑会收到一个信号键，那台电脑要开机，或者用 `--switch-to` 换一个开着的槽位（默认是槽位 1；本机就是槽位 1 时用槽位 2）。`--skip-switch` 跳过这个测试。
 
@@ -35,12 +37,13 @@
 观察者尝试用 `kIOHIDOptionsTypeSeizeDevice` 独占桥接器，让测试按键不进入 Mac 当前的应用。macOS 不允许普通用户进程独占键盘，返回 `0xe00002c1`（`kIOReturnNotPrivileged`），即使已经授予输入监控权限也一样。观察者会退回到普通的只读监听，注入的按键**会**真正打进 Mac。因此：
 
 - 普通按键测试只用在 macOS 上没有作用的键：F13、F19，以及 Shift 加这些键。不用 F14/F15（macOS 的亮度键），也不用 F16–F18（monctl 的信号键）。
+- 鼠标测试只用按键 5（“前进”），不用左键、右键，免得点到光标下面的东西。移动和滚轮都是先走一步再走回来，光标最后回到原处。
 - 切换测试必然发出信号键。没独占时，脚本在这一项测试期间退出本机的 monctl，测完（包括失败时）用 `open -a monctl` 重新打开。如果脚本被强行杀掉，需要手动重新打开 monctl。
 - 用 root 运行时也许可以独占，但没有验证过。观察者输出的 `seized` 字段会显示实际结果；独占成功时脚本不再暂停 monctl。
 
 ## 观察者
 
-`observer.swift` 用 IOHIDManager，只匹配 VID `0x05AC`、PID `0x8210`、用途是键盘的设备（`BLEManager` 里 `setPnp` 设的 PnP ID），所以 Mac 自带的键盘和触控板（VID 为 0 的 SPU 设备）、其他外接键盘都不会被记录。单独运行：
+`observer.swift` 用 IOHIDManager，只匹配 VID `0x05AC`、PID `0x8210` 的设备（`BLEManager` 里 `setPnp` 设的 PnP ID），所以 Mac 自带的键盘和触控板（VID 为 0 的 SPU 设备）、其他外接键盘和鼠标都不会被记录。它记录键盘按键、鼠标按键 1–5、X/Y 位移和滚轮；位移为 0 时不输出。单独运行：
 
 ```bash
 swiftc -O tools/hil/observer.swift -o .pio/hil/observer && .pio/hil/observer

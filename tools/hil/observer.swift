@@ -1,5 +1,6 @@
 // Mac observer for the hardware-in-the-loop test: records what the bridge's
-// BLE keyboard actually delivers to this Mac, and nothing from other keyboards.
+// BLE keyboard and mouse actually deliver to this Mac, and nothing from other
+// keyboards or mice.
 //
 // Build: swiftc -O tools/hil/observer.swift -o .pio/hil/observer
 // Usage: observer [--vid 0x05AC] [--pid 0x8210] [--no-seize]
@@ -8,8 +9,12 @@
 //   {"event":"device","state":"added","name":"USB-BLE Dev 2","seized":true}
 //   {"event":"device","state":"removed","name":"USB-BLE Dev 2"}
 //   {"event":"key","t":1765170000.123,"usage":104,"down":true}
+//   {"event":"button","t":1765170000.123,"button":1,"down":true}
+//   {"event":"move","t":1765170000.123,"axis":"x","value":-5}
 //   {"event":"error","message":"..."}
 // "usage" is the HID keyboard usage (page 7), modifiers included as 224-231.
+// "button" is the mouse button number (page 9). "axis" is x, y or wheel;
+// zero movement is not reported.
 //
 // Needs Input Monitoring for the app that runs it (System Settings > Privacy &
 // Security > Input Monitoring).
@@ -49,16 +54,30 @@ func productName(_ device: IOHIDDevice) -> String {
   IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String ?? "?"
 }
 
+let axes: [UInt32: String] = [
+  UInt32(kHIDUsage_GD_X): "x", UInt32(kHIDUsage_GD_Y): "y", UInt32(kHIDUsage_GD_Wheel): "wheel",
+]
+
 let valueCallback: IOHIDValueCallback = { _, _, _, value in
   let element = IOHIDValueGetElement(value)
   let page = IOHIDElementGetUsagePage(element)
   let usage = IOHIDElementGetUsage(element)
-  // Page 7 also reports rollover/undefined usages (0-3, 0xFFFFFFFF); skip them.
-  guard page == UInt32(kHIDPage_KeyboardOrKeypad), usage >= 4, usage <= 0xE7 else { return }
-  emit([
-    "event": "key", "t": Date().timeIntervalSince1970, "usage": Int(usage),
-    "down": IOHIDValueGetIntegerValue(value) != 0,
-  ])
+  let number = IOHIDValueGetIntegerValue(value)
+  let t = Date().timeIntervalSince1970
+  switch page {
+  case UInt32(kHIDPage_KeyboardOrKeypad):
+    // Page 7 also reports rollover/undefined usages (0-3, 0xFFFFFFFF); skip them.
+    guard usage >= 4, usage <= 0xE7 else { return }
+    emit(["event": "key", "t": t, "usage": Int(usage), "down": number != 0])
+  case UInt32(kHIDPage_Button):
+    guard usage >= 1, usage <= 5 else { return }
+    emit(["event": "button", "t": t, "button": Int(usage), "down": number != 0])
+  case UInt32(kHIDPage_GenericDesktop):
+    guard let axis = axes[usage], number != 0 else { return }
+    emit(["event": "move", "t": t, "axis": axis, "value": number])
+  default:
+    return
+  }
 }
 
 let matchCallback: IOHIDDeviceCallback = { _, _, _, device in
@@ -86,11 +105,11 @@ let removeCallback: IOHIDDeviceCallback = { _, _, _, device in
 }
 
 let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+// Vendor and product only: the bridge's keyboard and mouse share them, and
+// macOS may present them as one device or as one per collection.
 IOHIDManagerSetDeviceMatching(manager, [
   kIOHIDVendorIDKey: vendorID,
   kIOHIDProductIDKey: productID,
-  kIOHIDPrimaryUsagePageKey: kHIDPage_GenericDesktop,
-  kIOHIDPrimaryUsageKey: kHIDUsage_GD_Keyboard,
 ] as CFDictionary)
 IOHIDManagerRegisterDeviceMatchingCallback(manager, matchCallback, nil)
 IOHIDManagerRegisterDeviceRemovalCallback(manager, removeCallback, nil)

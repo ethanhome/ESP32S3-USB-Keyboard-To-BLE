@@ -69,6 +69,24 @@ void test_malformed_key_command_is_not_a_command() {
   assertUnknown("Key 00 04 00 00 00 00 00");
 }
 
+void test_mouse_command_carries_a_mouse_report() {
+  const SerialCommand cmd = parseSerialCommand("mouse 01 05 FB 81\r");
+  TEST_ASSERT_EQUAL(SerialCommand::Mouse, cmd.type);
+  TEST_ASSERT_EQUAL_HEX8(0x01, cmd.buttons);
+  TEST_ASSERT_EQUAL_INT8(5, cmd.x);
+  TEST_ASSERT_EQUAL_INT8(-5, cmd.y);
+  TEST_ASSERT_EQUAL_INT8(-127, cmd.wheel);
+}
+
+void test_malformed_mouse_command_is_not_a_command() {
+  assertUnknown("mouse");
+  assertUnknown("mouse 01 05 FB");    // too few bytes
+  assertUnknown("mouse 01 05 FB 81 00"); // too many bytes
+  assertUnknown("mouse 01 5 FB 81");  // one digit
+  assertUnknown("mouse 01 05 FG 81"); // not hex
+  assertUnknown("Mouse 01 05 FB 81");
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_switch_command_names_its_slot);
@@ -78,5 +96,7 @@ int main() {
   RUN_TEST(test_inject_commands_turn_injection_on_and_off);
   RUN_TEST(test_key_command_carries_a_boot_report);
   RUN_TEST(test_malformed_key_command_is_not_a_command);
+  RUN_TEST(test_mouse_command_carries_a_mouse_report);
+  RUN_TEST(test_malformed_mouse_command_is_not_a_command);
   return UNITY_END();
 }

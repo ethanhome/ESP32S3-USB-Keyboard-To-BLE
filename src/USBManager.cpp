@@ -1,4 +1,6 @@
 #include "USBManager.h"
+#include "Config.h"
+#include <HidInterfaces.h>
 #include <esp_idf_version.h>
 #include <hid_usage_keyboard.h>
 #if CONFIG_IDF_TARGET_ESP32S3 && ESP_IDF_VERSION_MAJOR >= 5
@@ -6,6 +8,8 @@
 #endif
 
 KeyboardReportCallback USBManager::_keyboardCb = nullptr;
+MouseReportCallback USBManager::_mouseCb = nullptr;
+MouseGoneCallback USBManager::_mouseGoneCb = nullptr;
 
 static QueueHandle_t hid_host_event_queue;
 
@@ -16,6 +20,16 @@ typedef struct {
 } hid_host_event_queue_t;
 
 static const char *hid_proto_name_str[] = {"NONE", "KEYBOARD", "MOUSE"};
+
+static MouseId mouseIdOf(const hid_host_dev_params_t &dev_params) {
+  return static_cast<MouseId>(dev_params.addr << 8 | dev_params.iface_num);
+}
+
+static bool isBootInterface(const hid_host_dev_params_t &dev_params,
+                            uint8_t protocol) {
+  return dev_params.sub_class == HID_SUBCLASS_BOOT_INTERFACE &&
+         dev_params.proto == protocol;
+}
 
 #if ESP_IDF_VERSION_MAJOR >= 5 && CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
 // With the SDK's enumeration filter enabled, a null callback rejects devices.
@@ -130,56 +144,87 @@ void USBManager::hid_host_device_event(
     return;
   }
 
-  const hid_host_device_config_t dev_config = {
-      .callback = hid_host_interface_callback, .callback_arg = NULL};
-
   switch (event) {
-  case HID_HOST_DRIVER_EVENT_CONNECTED:
-    Serial.printf("[USB] %s connected!\n",
-                  hid_proto_name_str[dev_params.proto]);
-    Serial.printf("[USB] address=%u interface=%u subclass=%u protocol=%u\n",
-                  dev_params.addr, dev_params.iface_num, dev_params.sub_class,
-                  dev_params.proto);
-
-    // Skip NONE protocol devices to save hardware channels (max 8 on ESP32-S3)
-    if (dev_params.proto == HID_PROTOCOL_NONE) {
-      Serial.println("[USB] Skipping NONE protocol device to save channels");
+  case HID_HOST_DRIVER_EVENT_CONNECTED: {
+    // One line per interface, so a mouse logs a single line when it starts.
+    // Decide from the whole configuration descriptor, so the result does not
+    // depend on which of the device's interfaces is reported first.
+    const usb_config_desc_t *config = nullptr;
+    if (hid_host_device_get_config_descriptor(hid_device_handle, &config) !=
+        ESP_OK) {
+      Serial.printf("[USB] Skipping address=%u interface=%u: no "
+                    "configuration descriptor\n",
+                    dev_params.addr, dev_params.iface_num);
       break;
     }
-    if (dev_params.proto != HID_PROTOCOL_KEYBOARD ||
-        dev_params.sub_class != HID_SUBCLASS_BOOT_INTERFACE) {
-      Serial.println("[USB] Skipping interface without boot keyboard support");
+    const HidInterfaceUse use = chooseHidInterface(
+        reinterpret_cast<const uint8_t *>(config), config->wTotalLength,
+        dev_params.iface_num, ENABLE_MOUSE);
+
+    switch (use) {
+    case HidInterfaceUse::Keyboard:
+    case HidInterfaceUse::Mouse:
+      openInterface(hid_device_handle, dev_params,
+                    use == HidInterfaceUse::Keyboard);
       break;
-    }
-
-    if (hid_host_device_open(hid_device_handle, &dev_config) != ESP_OK) {
-      Serial.println("[USB] Failed to open HID device");
+    case HidInterfaceUse::Skip:
+      // Not opening NONE protocol interfaces also saves hardware channels
+      // (max 8 on ESP32-S3).
+      Serial.printf("[USB] Skipping address=%u interface=%u subclass=%u "
+                    "protocol=%u: no boot keyboard or mouse support\n",
+                    dev_params.addr, dev_params.iface_num,
+                    dev_params.sub_class, dev_params.proto);
       break;
-    }
-
-    if (HID_SUBCLASS_BOOT_INTERFACE == dev_params.sub_class) {
-      esp_err_t err = hid_class_request_set_protocol(hid_device_handle,
-                                                     HID_REPORT_PROTOCOL_BOOT);
-      if (err != ESP_OK) {
-        Serial.printf("[USB] Failed to set boot protocol: %s\n",
-                      esp_err_to_name(err));
-        hid_host_device_close(hid_device_handle);
-        break;
-      }
-      if (HID_PROTOCOL_KEYBOARD == dev_params.proto) {
-        hid_class_request_set_idle(hid_device_handle, 0, 0);
-      }
-    }
-
-    if (hid_host_device_start(hid_device_handle) != ESP_OK) {
-      Serial.println("[USB] Failed to start HID device");
-    } else {
-      Serial.println("[USB] Keyboard input started");
+    case HidInterfaceUse::SkipMouseOff:
+      Serial.printf("[USB] Skipping mouse interface (address=%u interface=%u):"
+                    " ENABLE_MOUSE is off\n",
+                    dev_params.addr, dev_params.iface_num);
+      break;
+    case HidInterfaceUse::SkipMouseOnKeyboard:
+      Serial.printf("[USB] Skipping mouse interface (address=%u interface=%u):"
+                    " its device also has a boot keyboard\n",
+                    dev_params.addr, dev_params.iface_num);
+      break;
     }
     break;
+  }
 
   default:
     break;
+  }
+}
+
+void USBManager::openInterface(hid_host_device_handle_t hid_device_handle,
+                               const hid_host_dev_params_t &dev_params,
+                               bool isKeyboard) {
+  const hid_host_device_config_t dev_config = {
+      .callback = hid_host_interface_callback, .callback_arg = NULL};
+
+  if (hid_host_device_open(hid_device_handle, &dev_config) != ESP_OK) {
+    Serial.println("[USB] Failed to open HID device");
+    return;
+  }
+
+  esp_err_t err = hid_class_request_set_protocol(hid_device_handle,
+                                                 HID_REPORT_PROTOCOL_BOOT);
+  if (err != ESP_OK) {
+    Serial.printf("[USB] Failed to set boot protocol: %s\n",
+                  esp_err_to_name(err));
+    hid_host_device_close(hid_device_handle);
+    return;
+  }
+  if (isKeyboard)
+    hid_class_request_set_idle(hid_device_handle, 0, 0);
+
+  if (hid_host_device_start(hid_device_handle) != ESP_OK) {
+    Serial.println("[USB] Failed to start HID device");
+  } else if (isKeyboard) {
+    Serial.printf("[USB] Keyboard input started (address=%u interface=%u)\n",
+                  dev_params.addr, dev_params.iface_num);
+  } else {
+    // One line per mouse; reports themselves are never logged.
+    Serial.printf("[USB] Mouse input started (address=%u interface=%u)\n",
+                  dev_params.addr, dev_params.iface_num);
   }
 }
 
@@ -199,19 +244,26 @@ void USBManager::hid_host_interface_callback(
     if (hid_host_device_get_raw_input_report_data(hid_device_handle, data, 64,
                                                   &data_length) == ESP_OK) {
 
-      if (HID_SUBCLASS_BOOT_INTERFACE == dev_params.sub_class) {
-        if (HID_PROTOCOL_KEYBOARD == dev_params.proto) {
-          if (_keyboardCb) {
-            _keyboardCb(data, data_length);
-          }
-        }
+      if (isBootInterface(dev_params, HID_PROTOCOL_KEYBOARD)) {
+        if (_keyboardCb)
+          _keyboardCb(data, data_length);
+      } else if (isBootInterface(dev_params, HID_PROTOCOL_MOUSE)) {
+        if (_mouseCb)
+          _mouseCb(mouseIdOf(dev_params), data, data_length);
       }
     }
     break;
 
   case HID_HOST_INTERFACE_EVENT_DISCONNECTED:
-    Serial.printf("[USB] %s disconnected\n",
-                  hid_proto_name_str[dev_params.proto]);
+    if (isBootInterface(dev_params, HID_PROTOCOL_MOUSE)) {
+      Serial.printf("[USB] Mouse disconnected (address=%u interface=%u)\n",
+                    dev_params.addr, dev_params.iface_num);
+      if (_mouseGoneCb)
+        _mouseGoneCb(mouseIdOf(dev_params));
+    } else {
+      Serial.printf("[USB] %s disconnected\n",
+                    hid_proto_name_str[dev_params.proto]);
+    }
     hid_host_device_close(hid_device_handle);
     break;
 
