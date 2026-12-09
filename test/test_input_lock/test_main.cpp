@@ -6,6 +6,8 @@ constexpr uint8_t SCROLL_LOCK = InputLock::KEY_SCROLL_LOCK;
 constexpr uint8_t KEY_L = InputLock::KEY_L;
 constexpr uint8_t KEY_A = 0x04;
 constexpr uint8_t LEFT_SHIFT = 0x02;
+constexpr uint8_t LEFT_BUTTON = 0x01;
+constexpr uint8_t RIGHT_BUTTON = 0x02;
 
 InputLock lock;
 
@@ -90,6 +92,48 @@ void test_releasing_extra_keys_down_to_the_combo_does_not_toggle() {
   TEST_ASSERT_TRUE(lock.isLocked());
 }
 
+void test_mouse_reports_are_forwarded_while_unlocked() {
+  TEST_ASSERT_EQUAL(InputLock::Forward, lock.onMouseReport(0));
+  TEST_ASSERT_EQUAL(InputLock::Forward, lock.onMouseReport(LEFT_BUTTON));
+  TEST_ASSERT_EQUAL(InputLock::Forward, lock.onMouseReport(0));
+}
+
+void test_mouse_movement_is_blocked_without_flash_while_locked() {
+  report(SCROLL_LOCK, KEY_L);
+  report();
+  TEST_ASSERT_EQUAL(InputLock::Block, lock.onMouseReport(0));
+}
+
+void test_mouse_button_press_flashes_while_locked() {
+  report(SCROLL_LOCK, KEY_L);
+  report();
+  TEST_ASSERT_EQUAL(InputLock::BlockAndFlash, lock.onMouseReport(LEFT_BUTTON));
+  TEST_ASSERT_EQUAL(InputLock::Block, lock.onMouseReport(LEFT_BUTTON));
+  TEST_ASSERT_EQUAL(InputLock::BlockAndFlash,
+                    lock.onMouseReport(LEFT_BUTTON | RIGHT_BUTTON));
+  TEST_ASSERT_EQUAL(InputLock::Block, lock.onMouseReport(RIGHT_BUTTON));
+  TEST_ASSERT_EQUAL(InputLock::Block, lock.onMouseReport(0));
+}
+
+void test_mouse_button_held_from_before_the_lock_does_not_flash() {
+  lock.onMouseReport(LEFT_BUTTON);
+  report(SCROLL_LOCK, KEY_L);
+  report();
+  TEST_ASSERT_EQUAL(InputLock::Block, lock.onMouseReport(LEFT_BUTTON));
+}
+
+void test_mouse_reports_neither_lock_nor_unlock() {
+  lock.onMouseReport(LEFT_BUTTON | RIGHT_BUTTON);
+  lock.onMouseReport(0);
+  TEST_ASSERT_FALSE(lock.isLocked());
+
+  report(SCROLL_LOCK, KEY_L);
+  report();
+  lock.onMouseReport(LEFT_BUTTON | RIGHT_BUTTON);
+  lock.onMouseReport(0);
+  TEST_ASSERT_TRUE(lock.isLocked());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_lock_combo_locks);
@@ -100,5 +144,10 @@ int main() {
   RUN_TEST(test_lock_combo_keys_can_be_pressed_in_either_order);
   RUN_TEST(test_unlock_blocks_until_combo_keys_are_released);
   RUN_TEST(test_releasing_extra_keys_down_to_the_combo_does_not_toggle);
+  RUN_TEST(test_mouse_reports_are_forwarded_while_unlocked);
+  RUN_TEST(test_mouse_movement_is_blocked_without_flash_while_locked);
+  RUN_TEST(test_mouse_button_press_flashes_while_locked);
+  RUN_TEST(test_mouse_button_held_from_before_the_lock_does_not_flash);
+  RUN_TEST(test_mouse_reports_neither_lock_nor_unlock);
   return UNITY_END();
 }
