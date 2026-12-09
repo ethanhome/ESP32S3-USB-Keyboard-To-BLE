@@ -80,15 +80,40 @@ switch 1
 `switch N` (N = 1-3) behaves exactly like pressing `Scroll Lock + N` on the
 keyboard, including the signal key and the restart. The firmware echoes
 `[Serial] switch N` before acting and answers anything else with
-`[Serial] unknown command`; blank lines are ignored. There are no other
-commands, and the serial port cannot type arbitrary keys: with
+`[Serial] unknown command`; blank lines are ignored. With
 `ENABLE_DEVICE_SWITCHING` off, `switch N` is refused as an unknown command too.
 While Input Lock is on, `switch N` is refused with `[Serial] keyboard locked`.
 
-Opening the port may reset the board, depending on the host's serial driver, so
-keep it open for a whole test run.
+**Serial Inject.** The serial port can only type on the computer after
+injection has been turned on explicitly:
 
-Unit tests for the command parser and Input Lock run on the host:
+```
+inject on
+key 02 0B 00 00 00 00 00
+key 00 00 00 00 00 00 00
+inject off
+```
+
+- `inject on` prints a `!!! INJECT ON` warning line. Injection is off after
+  every restart, after `inject off`, and after 30 minutes without an `inject on`
+  or accepted `key` command.
+- `key MM K1 K2 K3 K4 K5 K6` feeds one keyboard boot report: the modifier byte
+  and six key codes, each exactly two hex digits separated by single spaces.
+  The example above presses Shift+H, then releases everything.
+- Injected reports take the same path as reports from the USB keyboard, so
+  Input Lock, the Lock Combo and the Switch Combo all apply to them; while
+  locked nothing injected reaches the computer.
+- While injection is off, `key` is refused with
+  `[Serial] key refused: inject is off, send "inject on"`.
+
+`tools/hil/run_tests.py` uses this to test the board automatically from a Mac;
+see [tools/hil/README.md](tools/hil/README.md).
+
+Opening the port may reset the board, depending on the host's serial driver
+(it does on macOS with the TEISEKY board), so keep it open for a whole test run.
+
+Unit tests for the command parser, the Serial Inject switch and Input Lock run
+on the host:
 `pio test -e native`.
 
 ## Input Lock

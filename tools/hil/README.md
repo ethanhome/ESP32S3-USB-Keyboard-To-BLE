@@ -1,0 +1,49 @@
+# 板上自动化测试（串口注入 + Mac 观察者）
+
+不需要人在旁边按键：脚本通过板子的 COM 口往固件里注入键盘报告，同时在这台 Mac 上记录蓝牙那一端实际收到的按键，再逐步比对。
+
+```bash
+~/.platformio/penv/bin/python tools/hil/run_tests.py           # 用当前固件
+~/.platformio/penv/bin/python tools/hil/run_tests.py --flash   # 先编译并刷机
+```
+
+用 PlatformIO 自带的 Python，它已经装了 pyserial。`-v` 打印板子串口的每一行和观察者的每个事件。最后一行是 `PASS`，或者每个失败测试一行 `FAIL <测试名>: <期望> / <实际>`，退出码非 0。
+
+## 前提（人工，一次性）
+
+- 板子的 COM 口（UART，不是接键盘的原生 USB 口）用数据线接在这台 Mac 上。只接了一个串口设备时脚本会自动找到它，否则用 `--port` 指定。
+- 桥接器已和这台 Mac 配对，并且当前处在这台 Mac 的槽位上。脚本从蓝牙设备名（`USB-BLE Dev N`）判断这台 Mac 是哪个槽位。
+- **输入监控权限**：系统设置 → 隐私与安全性 → 输入监控，打开运行脚本的 App（Terminal、iTerm，或者在 VS Code 终端里跑时是 Visual Studio Code）。没授权时观察者报 `open failed: 0xe00002e2`。授权后新启动的进程就能用，不需要重启 App。
+- 有 Xcode 命令行工具（`swiftc`）。观察者在第一次运行时编译到 `.pio/hil/observer`。
+
+## 测试内容
+
+| 测试 | 做什么 | 期望 |
+|---|---|---|
+| `test_key_refused_while_inject_off` | 不开注入就发 `key` | 串口回复拒绝原因，Mac 什么都收不到 |
+| `test_plain_keys_arrive` | 注入 F13，再注入 Shift+F19 | Mac 收到同样的按下和松开 |
+| `test_input_lock_blocks_injection` | 注入锁定组合键，再注入 F13；解锁后再注入 F13 | 锁定时什么都收不到，解锁后收到 |
+| `test_inject_off_releases_held_keys` | 注入 F13 按下后发 `inject off` | Mac 收到 F13 松开（关闭注入时固件补发松开） |
+| `test_switch_N_sends_signal_key` | 串口发 `switch N` | Mac 先收到对应的信号键按下和松开 |
+
+切换测试之后板子会重启到槽位 N。脚本再发 `switch <本机槽位>` 切回来，等这台 Mac 重新连上，所以可以反复跑。切回来时，槽位 N 的电脑会收到一个信号键，那台电脑要开机，或者用 `--switch-to` 换一个开着的槽位（默认是槽位 1；本机就是槽位 1 时用槽位 2）。`--skip-switch` 跳过这个测试。
+
+打开串口会让这块板子重启（macOS 下设置 DTR/RTS 也挡不住），脚本会等它重新启动、蓝牙重新连上以后再开始测。重启后注入自动关闭，脚本每次都会重新发 `inject on`，结束时发 `inject off`。
+
+## 独占（seize）：结论是不可行
+
+观察者尝试用 `kIOHIDOptionsTypeSeizeDevice` 独占桥接器，让测试按键不进入 Mac 当前的应用。macOS 不允许普通用户进程独占键盘，返回 `0xe00002c1`（`kIOReturnNotPrivileged`），即使已经授予输入监控权限也一样。观察者会退回到普通的只读监听，注入的按键**会**真正打进 Mac。因此：
+
+- 普通按键测试只用在 macOS 上没有作用的键：F13、F19，以及 Shift 加这些键。不用 F14/F15（macOS 的亮度键），也不用 F16–F18（monctl 的信号键）。
+- 切换测试必然发出信号键。没独占时，脚本在这一项测试期间退出本机的 monctl，测完（包括失败时）用 `open -a monctl` 重新打开。如果脚本被强行杀掉，需要手动重新打开 monctl。
+- 用 root 运行时也许可以独占，但没有验证过。观察者输出的 `seized` 字段会显示实际结果；独占成功时脚本不再暂停 monctl。
+
+## 观察者
+
+`observer.swift` 用 IOHIDManager，只匹配 VID `0x05AC`、PID `0x8210`、用途是键盘的设备（`BLEManager` 里 `setPnp` 设的 PnP ID），所以 Mac 自带的键盘和触控板（VID 为 0 的 SPU 设备）、其他外接键盘都不会被记录。单独运行：
+
+```bash
+swiftc -O tools/hil/observer.swift -o .pio/hil/observer && .pio/hil/observer
+```
+
+每行输出一个 JSON 事件，格式见源文件开头的注释。
