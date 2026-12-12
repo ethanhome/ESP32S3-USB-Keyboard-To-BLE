@@ -207,6 +207,20 @@ void test_boot_reports_decode_as_boot_until_report_protocol() {
                 three, sizeof(three));
 }
 
+void test_longer_boot_reports_decode_their_first_4_bytes_in_boot() {
+  // Boot reports may carry extra bytes after the first four.
+  const uint8_t five[] = {0x01, 0xFE, 0x03, 0xFF, 0x7A};
+  assertDecoded(MouseDecode::Boot, receiver(), MouseProtocolState::Boot, five,
+                sizeof(five));
+  assertInput(0x01, -2, 3, -1);
+}
+
+void test_5_byte_reports_are_dropped_while_switching() {
+  const uint8_t five[] = {0x01, 0xFE, 0x03, 0xFF, 0x7A};
+  assertDecoded(MouseDecode::Dropped, receiver(), MouseProtocolState::Switching,
+                five, sizeof(five));
+}
+
 void test_boot_reports_of_an_unrecognized_mouse_decode_as_boot() {
   const uint8_t four[] = {0x01, 0x01, 0x02, 0x01};
   assertDecoded(MouseDecode::Boot, MouseReportLayout{}, MouseProtocolState::Boot,
@@ -215,11 +229,12 @@ void test_boot_reports_of_an_unrecognized_mouse_decode_as_boot() {
 }
 
 void test_layout_is_not_used_while_in_boot_protocol() {
-  // The compact mouse's 6-byte report shape means nothing in boot protocol.
+  // In boot protocol the compact mouse's 6-byte report is a boot report too.
   MouseReportLayout layout = parseMouseReportLayout(COMPACT, sizeof(COMPACT));
   const uint8_t report[] = {0x02, 0x01, 0xFB, 0x3F, 0x00, 0xFF};
-  assertDecoded(MouseDecode::Dropped, layout, MouseProtocolState::Boot, report,
+  assertDecoded(MouseDecode::Boot, layout, MouseProtocolState::Boot, report,
                 sizeof(report));
+  assertInput(0x02, 1, -5, 0x3F);
 }
 
 void assertDecision(MouseSwitchDecision expected, size_t firstReportLength,
@@ -263,6 +278,8 @@ int main() {
   RUN_TEST(test_compact_report_decodes_negative_12_bit_values);
   RUN_TEST(test_report_from_another_id_is_dropped);
   RUN_TEST(test_boot_reports_decode_as_boot_until_report_protocol);
+  RUN_TEST(test_longer_boot_reports_decode_their_first_4_bytes_in_boot);
+  RUN_TEST(test_5_byte_reports_are_dropped_while_switching);
   RUN_TEST(test_boot_reports_of_an_unrecognized_mouse_decode_as_boot);
   RUN_TEST(test_layout_is_not_used_while_in_boot_protocol);
   RUN_TEST(test_wheelless_boot_report_with_a_wheel_in_the_layout_switches);

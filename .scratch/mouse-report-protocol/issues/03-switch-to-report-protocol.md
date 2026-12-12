@@ -15,7 +15,7 @@ Status: ready-for-agent
 
 **Blocked by:** 01（MouseReportFormat）、02（int16 输入和解码后的结构）
 
-- [ ] native 单测：Boot 状态下 5 字节报告按 boot 解码（取前 4 字节）；切换中 5 字节报告被丢掉；现有用例保持通过
+- [x] native 单测：Boot 状态下 5 字节报告按 boot 解码（取前 4 字节）；切换中 5 字节报告被丢掉；现有用例保持通过
 - [ ] 固件能编译，`pio test -e native` 通过
 - [ ] HIL（`tools/hil/run_tests.py`）全部通过
 - [ ] （实机）2.4G 接收器插上后，滚动一下滚轮，日志出现切换行；Mac 上滚轮正常

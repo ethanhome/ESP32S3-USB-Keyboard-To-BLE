@@ -59,6 +59,14 @@ private:
                             const hid_host_dev_params_t &dev_params,
                             bool isKeyboard);
 
+  /** @brief Decodes one mouse report; on the first, decides the protocol. */
+  static void onMouseReport(hid_host_device_handle_t hid_device_handle,
+                            MouseId mouse, const uint8_t *data, size_t length);
+
+  /** @brief Sends SET_PROTOCOL(REPORT); runs in hid_host_task only. */
+  static void switchToReportProtocol(hid_host_device_handle_t hid_device_handle,
+                                     MouseId mouse);
+
   static void usb_lib_task(void *arg);
   static void hid_host_task(void *pvParameters);
 
