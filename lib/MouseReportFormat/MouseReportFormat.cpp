@@ -29,6 +29,8 @@ constexpr uint8_t LOCAL_USAGE = 0x0;
 constexpr uint8_t LOCAL_USAGE_MIN = 0x1;
 constexpr uint8_t LOCAL_USAGE_MAX = 0x2;
 constexpr uint8_t LOCAL_DESIGNATOR_INDEX = 0x3;
+constexpr uint8_t LOCAL_DESIGNATOR_MAX = 0x5;
+constexpr uint8_t LOCAL_STRING_INDEX = 0x7;
 constexpr uint8_t LOCAL_STRING_MAX = 0x9;
 
 constexpr uint8_t INPUT_CONSTANT = 0x01;
@@ -37,6 +39,8 @@ constexpr uint8_t COLLECTION_APPLICATION = 0x01;
 
 constexpr size_t MAX_USAGES = 16;
 constexpr size_t MAX_DEPTH = 8;
+/** Longer mouse reports than this are not ones we understand. */
+constexpr uint32_t MAX_MOUSE_BITS = 64 * 8;
 constexpr uint8_t MIN_AXIS_BITS = 8;
 constexpr uint8_t MAX_AXIS_BITS = 16;
 
@@ -155,7 +159,8 @@ private:
     } else if (tag == LOCAL_USAGE_MAX) {
       _locals.usageMax = extended(value, size);
       _locals.hasRange = true;
-    } else if (tag < LOCAL_DESIGNATOR_INDEX || tag > LOCAL_STRING_MAX) {
+    } else if (!(tag >= LOCAL_DESIGNATOR_INDEX && tag <= LOCAL_DESIGNATOR_MAX) &&
+               !(tag >= LOCAL_STRING_INDEX && tag <= LOCAL_STRING_MAX)) {
       _ok = false; // Delimiter and reserved tags.
     }
   }
@@ -205,6 +210,11 @@ private:
       _mouseIdKnown = true;
     }
     if (_reportId != _layout.reportId) return; // Another report in the mouse.
+    if (_reportSize > MAX_MOUSE_BITS || _reportCount > MAX_MOUSE_BITS ||
+        _mouseBits + _reportSize * _reportCount > MAX_MOUSE_BITS) {
+      _ok = false;
+      return;
+    }
     bool data = (flags & INPUT_CONSTANT) == 0 && (flags & INPUT_VARIABLE) != 0;
     for (uint32_t i = 0; i < _reportCount && _ok; i++) {
       if (data) field(_locals.at(i), uint16_t(_mouseBits));

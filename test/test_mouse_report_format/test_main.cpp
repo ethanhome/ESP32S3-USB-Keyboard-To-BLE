@@ -183,8 +183,11 @@ void test_compact_report_decodes_negative_12_bit_values() {
 
 void test_report_from_another_id_is_dropped() {
   const uint8_t vendor[] = {0x05, 0x00, 0xFC, 0xFF, 0x02, 0x00, 0x00};
-  assertDecoded(MouseDecode::Dropped, receiver(), MouseProtocolState::Report,
-                vendor, sizeof(vendor));
+  for (MouseProtocolState state :
+       {MouseProtocolState::Switching, MouseProtocolState::Report}) {
+    assertDecoded(MouseDecode::Dropped, receiver(), state, vendor,
+                  sizeof(vendor));
+  }
   const uint8_t consumer[] = {0x02, 0xE9, 0x00};
   assertDecoded(MouseDecode::Dropped, receiver(), MouseProtocolState::Report,
                 consumer, sizeof(consumer));

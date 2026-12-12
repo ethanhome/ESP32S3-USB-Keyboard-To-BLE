@@ -41,7 +41,7 @@ enum class MouseProtocolState {
 
 /** @brief How a raw report was decoded. */
 enum class MouseDecode {
-  Layout,  ///< Decoded by the layout; the interface is now in Report.
+  Layout,  ///< Decoded by the layout; the caller moves the state to Report.
   Boot,    ///< Decoded as a 3- or 4-byte boot report.
   Dropped, ///< Not a mouse report; nothing was decoded.
 };
