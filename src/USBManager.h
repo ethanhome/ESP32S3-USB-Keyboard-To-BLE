@@ -9,6 +9,7 @@
 #include "hid_host.h"
 #include "usb/usb_host.h"
 #include <Arduino.h>
+#include <MouseReportFormat.h>
 
 /** @brief Callback type for keyboard reports. */
 typedef void (*KeyboardReportCallback)(const uint8_t *data, size_t length);
@@ -19,9 +20,8 @@ typedef void (*KeyboardReportCallback)(const uint8_t *data, size_t length);
  */
 typedef uint16_t MouseId;
 
-/** @brief Callback type for boot mouse reports. */
-typedef void (*MouseReportCallback)(MouseId mouse, const uint8_t *data,
-                                    size_t length);
+/** @brief Callback type for decoded mouse reports. */
+typedef void (*MouseReportCallback)(MouseId mouse, const MouseInput &input);
 
 /** @brief Callback type for a mouse interface that went away. */
 typedef void (*MouseGoneCallback)(MouseId mouse);
