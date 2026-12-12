@@ -203,10 +203,8 @@ void Bridge::injectMouseReport(const SerialCommand &cmd) {
                 cmd.x, cmd.y, cmd.wheel);
   // Same entry as the USB mouse callback; each injected mouse is one more
   // mouse.
-  const uint8_t report[4] = {cmd.buttons, static_cast<uint8_t>(cmd.x),
-                             static_cast<uint8_t>(cmd.y),
-                             static_cast<uint8_t>(cmd.wheel)};
-  onMouseReport(INJECTED_MOUSE_BASE + cmd.mouse, report, sizeof(report));
+  onMouseReport(INJECTED_MOUSE_BASE + cmd.mouse,
+                {cmd.buttons, cmd.x, cmd.y, cmd.wheel});
 }
 
 void Bridge::injectMouseGone(const SerialCommand &cmd) {
@@ -342,21 +340,16 @@ void Bridge::onKeyboardReport(const uint8_t *data, size_t length) {
   _bleManager.sendKeyboardReport(kb_report->key, kb_report->modifier.val);
 }
 
-void Bridge::onMouseReport(MouseId mouse, const uint8_t *data, size_t length) {
-  // Boot mouse report: buttons, X, Y, and the wheel if the mouse sends it.
+void Bridge::onMouseReport(MouseId mouse, const MouseInput &input) {
   // Not logged: a moving mouse sends about 100 reports a second. Merged here,
   // sent by the loop (sendMouseReports).
-  if (length < 3)
-    return;
   // Decided before taking _mouseMutex, which locking Input Lock also takes.
   // Injected reports run on the loop task, so a report forwarded here can
   // still land after a lock from the USB task; acceptable for a test path.
-  if (applyInputLockToMouse(data[0]))
+  if (applyInputLockToMouse(input.buttons))
     return;
-  const int8_t wheel = length >= 4 ? static_cast<int8_t>(data[3]) : 0;
   MouseLock lock(_mouseMutex);
-  _mouseMerger.onReport(mouse, data[0], static_cast<int8_t>(data[1]),
-                        static_cast<int8_t>(data[2]), wheel);
+  _mouseMerger.onReport(mouse, input.buttons, input.x, input.y, input.wheel);
 }
 
 void Bridge::onMouseGone(MouseId mouse) {
