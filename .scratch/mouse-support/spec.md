@@ -150,7 +150,7 @@ ticket 在 `.scratch/mouse-support/issues/` 下：
 
 ## 不在范围内
 
-- report protocol 和解析鼠标自己的报告描述符；侧键 4/5、水平滚轮、16 位高精度位移（快速移动时会被截断在 ±127，靠合并模块把余量分到后续报告里发出）。
+- report protocol 和解析鼠标自己的报告描述符；侧键 4/5、水平滚轮、16 位高精度位移（快速移动时会被截断在 ±127，靠合并模块把余量分到后续报告里发出）。（2026-12-12：“boot 报告缺滚轮的鼠标改用 report protocol”、16 位位移和 report 协议下的侧键，已由 `.scratch/mouse-report-protocol/spec.md` 接手。）
 - 鼠标使用独立的蓝牙身份或独立槽位。
 - 用鼠标触发切换或锁定。
 - 把 Bridge 的决策逻辑抽成 InputRouter，留到以后重构（见下方说明）。
