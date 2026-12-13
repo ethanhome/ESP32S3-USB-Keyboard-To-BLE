@@ -11,11 +11,12 @@ struct MouseReport {
 };
 
 /**
- * @brief Merges boot mouse reports from every mouse into the reports sent to
- * the computer. Buttons are OR-ed across mice and movement is summed; values
- * past +-127 carry over to later reports. Every change of the merged buttons
- * is kept as its own report, so a press and release between two takes both
- * reach the computer. Pure logic: callers feed it and send what it returns.
+ * @brief Merges mouse reports from every mouse into the reports sent to the
+ * computer. Buttons are OR-ed across mice and movement is summed; values
+ * past +-127, including 16-bit movement from one report, carry over to later
+ * reports. Every change of the merged buttons is kept as its own report, so a
+ * press and release between two takes both reach the computer. Pure logic:
+ * callers feed it and send what it returns.
  */
 class MouseMerger {
 public:
@@ -28,9 +29,9 @@ public:
    * button changes, so a full queue drops movement, not clicks. */
   static constexpr size_t MOVEMENT_SLOTS = 8;
 
-  /** @brief Feeds one report from one mouse. */
-  void onReport(uint16_t mouse, uint8_t buttons, int8_t x, int8_t y,
-                int8_t wheel);
+  /** @brief Feeds one decoded report from one mouse. */
+  void onReport(uint16_t mouse, uint8_t buttons, int16_t x, int16_t y,
+                int16_t wheel);
 
   /** @brief A mouse went away: its buttons count as released. */
   void onGone(uint16_t mouse);

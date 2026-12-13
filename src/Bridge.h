@@ -60,11 +60,10 @@ private:
   static void onKeyboardReport(const uint8_t *data, size_t length);
 
   /**
-   * @brief Callback for boot mouse reports: buttons, X, Y and, when the report
-   * is long enough, the wheel. Dropped while Input Lock is on; never switches
-   * slots, locks or unlocks.
+   * @brief Callback for decoded mouse reports. Dropped while Input Lock is on;
+   * never switches slots, locks or unlocks.
    */
-  static void onMouseReport(MouseId mouse, const uint8_t *data, size_t length);
+  static void onMouseReport(MouseId mouse, const MouseInput &input);
 
   /** @brief Callback for a mouse that went away; releases its buttons. */
   static void onMouseGone(MouseId mouse);

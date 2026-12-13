@@ -9,6 +9,7 @@
 #include "hid_host.h"
 #include "usb/usb_host.h"
 #include <Arduino.h>
+#include <MouseReportFormat.h>
 
 /** @brief Callback type for keyboard reports. */
 typedef void (*KeyboardReportCallback)(const uint8_t *data, size_t length);
@@ -19,9 +20,8 @@ typedef void (*KeyboardReportCallback)(const uint8_t *data, size_t length);
  */
 typedef uint16_t MouseId;
 
-/** @brief Callback type for boot mouse reports. */
-typedef void (*MouseReportCallback)(MouseId mouse, const uint8_t *data,
-                                    size_t length);
+/** @brief Callback type for decoded mouse reports. */
+typedef void (*MouseReportCallback)(MouseId mouse, const MouseInput &input);
 
 /** @brief Callback type for a mouse interface that went away. */
 typedef void (*MouseGoneCallback)(MouseId mouse);
@@ -58,6 +58,14 @@ private:
   static void openInterface(hid_host_device_handle_t hid_device_handle,
                             const hid_host_dev_params_t &dev_params,
                             bool isKeyboard);
+
+  /** @brief Decodes one mouse report; on the first, decides the protocol. */
+  static void onMouseReport(hid_host_device_handle_t hid_device_handle,
+                            MouseId mouse, const uint8_t *data, size_t length);
+
+  /** @brief Sends SET_PROTOCOL(REPORT); runs in hid_host_task only. */
+  static void switchToReportProtocol(hid_host_device_handle_t hid_device_handle,
+                                     MouseId mouse);
 
   static void usb_lib_task(void *arg);
   static void hid_host_task(void *pvParameters);
