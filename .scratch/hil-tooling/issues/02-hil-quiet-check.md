@@ -13,11 +13,11 @@ Status: ready-for-agent
 **Blocked by:** 01（同一个文件，按顺序改）
 
 - [ ] 跑 `run_tests.py` 的同时动一下实体鼠标：脚本在注入前就失败，并给出上面的提示。
-- [ ] 不碰鼠标时 `run_tests.py` 全部通过。
+- [x] 不碰鼠标时 `run_tests.py` 全部通过。
 
 ## Comments
 
 - 2026-12-13 实现：`expect_no_physical_input()` 放在 setup 末尾、跑任何测试之前，而不只是在 `inject on` 之前。否则 `test_key_refused_while_inject_off`（断言 Mac 什么都收不到）会先被实体输入弄挂，报错看起来像固件 bug。
 - 只有按键、按钮、位移算实体输入；静听期间的 `device` 事件（桥接器重连）不算，否则板子刚重启完就会误报。
 - 没用 `Observer.changes()`：它收到第一个变化后就不再看截止时间，鼠标一直在动时会一直挂着。新加了 `Observer.first_changes()`，最多读 `PHYSICAL_INPUT_LISTED` 条、收到第一条后 0.3 秒内返回；`observer.swift` 没改。
-- 单元测试通过（`python -m unittest tools/hil/test_run_tests.py`，18 项）。两项硬件验收还没跑：实现时所在的会话没有输入监控权限。
+- 单元测试通过（`python -m unittest tools/hil/test_run_tests.py`，18 项）。硬件验收：不碰鼠标时完整 `run_tests.py`（含切换测试）PASS；动鼠标那一项需要人在旁边操作，待验。
