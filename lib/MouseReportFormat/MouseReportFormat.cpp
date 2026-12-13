@@ -305,11 +305,19 @@ MouseDecode decodeMouseReport(const MouseReportLayout &layout,
     out.wheel = readSigned(data, layout.wheel);
     return MouseDecode::Layout;
   }
-  if ((length == 3 || length == 4) && state != MouseProtocolState::Report) {
+  // In Boot, any report of 3 bytes or more is a boot report: the spec lets
+  // a mouse append bytes after the first four. While switching, only 3 or 4
+  // bytes, so other report-protocol reports (vendor ID 5) are not taken.
+  const bool bootReport =
+      state == MouseProtocolState::Boot
+          ? length >= 3
+          : state == MouseProtocolState::Switching &&
+                (length == 3 || length == 4);
+  if (bootReport) {
     out.buttons = report[0];
     out.x = int8_t(report[1]);
     out.y = int8_t(report[2]);
-    out.wheel = length == 4 ? int8_t(report[3]) : 0;
+    out.wheel = length >= 4 ? int8_t(report[3]) : 0;
     return MouseDecode::Boot;
   }
   return MouseDecode::Dropped;

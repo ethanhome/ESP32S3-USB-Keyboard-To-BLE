@@ -50,8 +50,9 @@ enum class MouseDecode {
  * @brief Decodes one raw report from a mouse interface.
  *
  * Outside Boot, a report as long as the layout's that starts with its report
- * ID (if it has one) is decoded by the layout. Otherwise, before Report, a 3-
- * or 4-byte report is decoded as a boot report, the 4th byte being the wheel.
+ * ID (if it has one) is decoded by the layout. Otherwise it is decoded as a
+ * boot report, the 4th byte being the wheel, if it has 3 bytes or more in
+ * Boot (bytes after the 4th are ignored), or 3 or 4 bytes while Switching.
  * Everything else, such as reports with other report IDs, is dropped.
  *
  * @param layout The interface's parsed layout; may be unrecognized.
