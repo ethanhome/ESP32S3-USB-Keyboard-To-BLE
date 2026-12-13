@@ -23,14 +23,13 @@ DEFAULT_OFFSET, DEFAULT_SIZE = 0x9000, 0x5000
 PAGE_SIZE = 4096
 ENTRY_SIZE = 32
 ENTRIES_PER_PAGE = 126
-WRITTEN = 0b10
+WRITTEN, EMPTY = 0b10, 0b11
+PAGE_STATES = {0xFFFFFFFF: "empty", 0xFFFFFFFE: "active", 0xFFFFFFFC: "full", 0xFFFFFFF8: "freeing"}
 
 INT_TYPES = {
     0x01: ("u8", "<B"), 0x11: ("i8", "<b"), 0x02: ("u16", "<H"), 0x12: ("i16", "<h"),
     0x04: ("u32", "<I"), 0x14: ("i32", "<i"), 0x08: ("u64", "<Q"), 0x18: ("i64", "<q"),
 }
-
-
 STR, BLOB_DATA, BLOB_INDEX, BLOB_OLD = 0x21, 0x42, 0x48, 0x41
 PREVIEW_BYTES = 16
 PREVIEW_CHARS = 64
@@ -71,7 +70,7 @@ def written_items(image):
 
 def items(image):
     """{namespace: [(key, type, length, value)]}, value an int or bytes."""
-    names, rows, chunks = {}, [], {}
+    names, rows, chunks, indexes = {}, [], {}, []
     for ns, type_, chunk, key, data in written_items(image):
         if ns == 0:
             names[data[0]] = key
@@ -85,9 +84,12 @@ def items(image):
         elif type_ == BLOB_DATA:
             chunks[(ns, key, chunk)] = data
         elif type_ == BLOB_INDEX:
-            size, count, first = struct.unpack_from("<IBB", data)
-            payload = b"".join(chunks.get((ns, key, first + c), b"") for c in range(count))
-            rows.append((ns, key, "blob", size, payload[:size]))
+            indexes.append((ns, key, data))
+    # Pages are reused in a ring, so an index can come before its chunks.
+    for ns, key, data in indexes:
+        size, count, first = struct.unpack_from("<IBB", data)
+        payload = b"".join(chunks.get((ns, key, first + c), b"") for c in range(count))
+        rows.append((ns, key, "blob", size, payload[:size]))
     grouped = {}
     for ns, *row in rows:
         grouped.setdefault(names.get(ns, f"#{ns}"), []).append(tuple(row))
@@ -110,12 +112,12 @@ def preview(ns, key, type_, value):
     return hex_
 
 
-def dump(image, ns=None):
-    """One line per key, grouped by namespace; `ns` is a regex that picks
-    namespaces."""
+def dump(image, ns_filter=None):
+    """One line per key, grouped by namespace; `ns_filter` is a regex that
+    picks namespaces."""
     lines = []
     for name, rows in sorted(items(image).items()):
-        if ns is not None and not ns.search(name):
+        if ns_filter is not None and not ns_filter.search(name):
             continue
         rows.sort(key=lambda r: r[0])
         lines.append(f"[{name}]")
@@ -125,10 +127,6 @@ def dump(image, ns=None):
         for key, type_, length, value in rows:
             lines.append(f"  {key:<{kw}}  {type_:<{tw}}  {length:>{lw}}  {preview(name, key, type_, value)}")
     return "".join(line + "\n" for line in lines)
-
-
-PAGE_STATES = {0xFFFFFFFF: "empty", 0xFFFFFFFE: "active", 0xFFFFFFFC: "full", 0xFFFFFFF8: "freeing"}
-EMPTY = 0b11
 
 
 def page_summary(image):
@@ -163,7 +161,7 @@ def nvs_partition(root, framework_dirs):
                     cols = [c.strip() for c in line.split("#", 1)[0].split(",")]
                     if len(cols) >= 5 and cols[1] == "data" and cols[2] == "nvs":
                         return int(cols[3], 0), int(cols[4], 0), path
-        except OSError:
+        except (OSError, ValueError):  # missing, or sizes like "20K" we don't parse
             continue
     return DEFAULT_OFFSET, DEFAULT_SIZE, None
 
@@ -207,20 +205,21 @@ def main():
         else:
             offset, size, source = nvs_partition(ROOT, [FRAMEWORK_PARTITIONS])
             port = args.port or serial_log.pick_port(sorted(glob.glob(serial_log.PORT_GLOB)))
-            print(f"# {port} nvs at 0x{offset:x} size 0x{size:x} "
-                  f"({os.path.relpath(source, ROOT) if source and source.startswith(ROOT) else source or 'default'})")
+            print(f"# {port} nvs at 0x{offset:x} size 0x{size:x} ({source or 'default'})")
             image = read_flash(port, offset, size)
             if args.save:
                 with open(args.save, "wb") as f:
                     f.write(image)
+        sys.stdout.write(page_summary(image) if args.pages else dump(image, ns_filter=args.ns))
+        return 0
     except (serial_log.Error, OSError) as e:
+        if isinstance(e, BrokenPipeError):  # piped into `head`, which has quit
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+            return 0
         print(f"nvs_dump: {e}", file=sys.stderr)
         return 2
-    if args.pages:
-        sys.stdout.write(page_summary(image))
-    else:
-        sys.stdout.write(dump(image, ns=args.ns))
-    return 0
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":

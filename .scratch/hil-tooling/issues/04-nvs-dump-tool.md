@@ -1,6 +1,6 @@
 # 04: NVS 查看工具 tools/nvs_dump.py
 
-Status: ready-for-agent
+Status: resolved
 
 **背景：** 排查配对丢失（`.scratch/ble-bond-loss/issues/01-slot-bond-keys-lost.md`）需要看 NVS 里每个槽位的配对记录（`nimble_bond`、`ble_bond_0..2`）。上次是先用 esptool 读出分区，再临时写解析器。
 

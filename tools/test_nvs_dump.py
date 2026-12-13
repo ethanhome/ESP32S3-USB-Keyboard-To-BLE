@@ -119,8 +119,15 @@ class DumpTest(unittest.TestCase):
                     .u8(1, "slot", 1).u8(2, "b", 2).u8(3, "m", 3))
         self.assertEqual(nvs_dump.dump(img),
                          "[ble_bond_0]\n  b  u8  1  2\n[ble_cfg]\n  slot  u8  1  1\n[misc]\n  m  u8  1  3\n")
-        self.assertEqual(nvs_dump.dump(img, ns=re.compile("^ble_")),
+        self.assertEqual(nvs_dump.dump(img, ns_filter=re.compile("^ble_")),
                          "[ble_bond_0]\n  b  u8  1  2\n[ble_cfg]\n  slot  u8  1  1\n")
+
+    def test_blob_index_on_a_page_before_its_chunks(self):
+        chunks = Page(FULL).namespace("n", 1).blob(1, "k", b"\x01\x02\x03")
+        index = chunks.entries.pop()
+        first = Page()
+        first.entries.append(index)
+        self.assertEqual(nvs_dump.dump(image(first, chunks)), "[n]\n  k  blob  3  01 02 03\n")
 
     def test_namespace_defined_on_another_page(self):
         img = image(Page(FULL).namespace("n", 1), Page().u8(1, "k", 5))
@@ -172,6 +179,11 @@ class PartitionTest(unittest.TestCase):
         self.write(os.path.join(self.root, "p.csv"), self.CSV.replace("0x9000", "0xa000"))
         self.write(os.path.join(self.framework, "p.csv"), self.CSV)
         self.assertEqual(self.find()[:2], (0xA000, 0x6000))
+
+    def test_defaults_when_the_csv_size_is_not_a_plain_number(self):
+        self.write(os.path.join(self.root, "platformio.ini"), "board_build.partitions = p.csv\n")
+        self.write(os.path.join(self.root, "p.csv"), "nvs, data, nvs, , 20K,\n")
+        self.assertEqual(self.find(), (0x9000, 0x5000, None))
 
     def test_defaults_when_nothing_is_found(self):
         self.assertEqual(self.find(), (0x9000, 0x5000, None))
