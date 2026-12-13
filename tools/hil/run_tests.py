@@ -43,6 +43,11 @@ QUIET_S = 1.0  # how long "nothing arrives" is watched for
 EVENT_TIMEOUT_S = 3.0
 RECONNECT_TIMEOUT_S = 60.0
 RESTART_TIMEOUT_S = 15.0  # from a restart or "switch N" to "Starting on device slot"
+# Before injecting, this Mac listens this long for input the test did not
+# send: a keyboard or mouse plugged into the bridge, which the observer cannot
+# tell from injected reports.
+PHYSICAL_INPUT_LISTEN_S = 2.0
+PHYSICAL_INPUT_LISTED = 5  # how many of those changes the failure lists
 
 
 class Failure(Exception):
@@ -208,13 +213,27 @@ class Observer:
                 event = self.events.get(timeout=max(wait, 0))
             except queue.Empty:
                 return changes
-            kind = event["event"]
-            if kind == "key":
-                changes.append(("key", event["usage"], event["down"]))
-            elif kind == "button":
-                changes.append(("button", event["button"], event["down"]))
-            elif kind == "move":
-                changes.append(("move", event["axis"], event["value"]))
+            change = input_change(event)
+            if change:
+                changes.append(change)
+
+    def first_changes(self, timeout, most):
+        """Watches up to `timeout` seconds for input changes and returns as
+        soon as any arrive: the first, and up to `most` in all that follow
+        within a moment. Unlike changes(), it ends even if they never stop."""
+        changes = []
+        deadline = time.time() + timeout
+        while len(changes) < most:
+            try:
+                event = self.events.get(timeout=max(deadline - time.time(), 0))
+            except queue.Empty:
+                break
+            change = input_change(event)
+            if change:
+                if not changes:
+                    deadline = min(deadline, time.time() + 0.3)
+                changes.append(change)
+        return changes
 
     def collect(self, quiet=QUIET_S, timeout=10.0):
         """Collects input changes until none arrive for `quiet` seconds."""
@@ -225,16 +244,27 @@ class Observer:
                 event = self.events.get(timeout=quiet)
             except queue.Empty:
                 break
-            if event["event"] == "move":
-                changes.append(("move", event["axis"], event["value"]))
-            elif event["event"] in ("key", "button"):
-                changes.append((event["event"], event.get("usage", event.get("button")),
-                                event["down"]))
+            change = input_change(event)
+            if change:
+                changes.append(change)
         return changes
 
     def close(self):
         self.process.terminate()
         self.process.wait()
+
+
+def input_change(event):
+    """An observer event as an input change (see Observer.changes()), or None
+    for events that are not input, such as the bridge connecting."""
+    kind = event["event"]
+    if kind == "key":
+        return ("key", event["usage"], event["down"])
+    if kind == "button":
+        return ("button", event["button"], event["down"])
+    if kind == "move":
+        return ("move", event["axis"], event["value"])
+    return None
 
 
 def build_observer():
@@ -300,6 +330,16 @@ def fmt(changes):
             return f"button {what} {'down' if value else 'up'}"
         return f"{what} {value:+d}"
     return ", ".join(one(c) for c in changes)
+
+
+def expect_no_physical_input(mac):
+    """Fails if input arrives while nothing is injected: someone is using the
+    keyboard or mouse on the bridge, and every injected test would fail."""
+    mac.drain()
+    observed = mac.first_changes(PHYSICAL_INPUT_LISTEN_S, PHYSICAL_INPUT_LISTED)
+    if observed:
+        raise Failure(f"检测到来自桥接器的实体输入（例：{fmt(observed)}），"
+                      "测试期间不要动接在板子上的键盘鼠标")
 
 
 # --- Tests -----------------------------------------------------------------
@@ -634,7 +674,8 @@ def main():
                 mac.wait_for_device()
                 time.sleep(1)
         board.drain()
-        mac.drain()
+        print("- listening for physical input")
+        expect_no_physical_input(mac)
 
         tests = [test_key_refused_while_inject_off]
         if not args.skip_usb:

@@ -145,6 +145,69 @@ class RecoverSlotTest(FastTest):
             run_tests.recover_slot(board, ScriptedMac(), home=2)
 
 
+class ArrivingMac(run_tests.Observer):
+    """This Mac without the observer process: `arriving` are the events that
+    reach it right after it is drained."""
+
+    def __init__(self, *arriving):
+        self.events = queue.Queue()
+        self.verbose = False
+        self.arriving = arriving
+
+    def drain(self):
+        super().drain()
+        for event in self.arriving:
+            self.events.put(event)
+
+
+def move(axis, value):
+    return {"event": "move", "axis": axis, "value": value}
+
+
+class PhysicalInputTest(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(run_tests, "PHYSICAL_INPUT_LISTEN_S", 0.05)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_passes_when_nothing_arrives(self):
+        run_tests.expect_no_physical_input(ArrivingMac())
+
+    def test_ignores_input_from_before_the_check(self):
+        mac = ArrivingMac()
+        mac.events.put(move("x", 5))
+        run_tests.expect_no_physical_input(mac)
+
+    def test_ignores_the_bridge_reconnecting(self):
+        run_tests.expect_no_physical_input(ArrivingMac(DEVICE))
+
+    def test_fails_naming_the_input_seen(self):
+        mac = ArrivingMac(move("x", 12), move("y", -3))
+        with self.assertRaises(run_tests.Failure) as raised:
+            run_tests.expect_no_physical_input(mac)
+        message = str(raised.exception)
+        self.assertIn("x +12, y -3", message)
+        self.assertIn("不要动接在板子上的键盘鼠标", message)
+
+    def test_lists_only_the_first_few_changes(self):
+        mac = ArrivingMac(*[move("x", n) for n in range(1, 20)])
+        with self.assertRaises(run_tests.Failure) as raised:
+            run_tests.expect_no_physical_input(mac)
+        message = str(raised.exception)
+        self.assertIn("x +5", message)
+        self.assertNotIn("x +6", message)
+
+    def test_fails_while_the_mouse_keeps_moving(self):
+        class Endless(queue.Queue):
+            def get(self, block=True, timeout=None):
+                return move("x", 1)
+
+        mac = ArrivingMac()
+        mac.events = Endless()
+        with self.assertRaises(run_tests.Failure):
+            run_tests.expect_no_physical_input(mac)
+
+
 class HomeSlotCacheTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
