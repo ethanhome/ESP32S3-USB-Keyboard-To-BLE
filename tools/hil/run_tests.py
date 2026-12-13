@@ -23,6 +23,9 @@ import serial
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OBSERVER_SRC = os.path.join(ROOT, "tools", "hil", "observer.swift")
 OBSERVER_BIN = os.path.join(ROOT, ".pio", "hil", "observer")
+# This Mac's slot, kept from the last run that saw it, so setup can switch the
+# board back when it was left on another slot.
+HOME_SLOT_FILE = os.path.join(ROOT, ".pio", "hil", "home_slot")
 
 # HID keyboard usages. Test keys do nothing on macOS, in case the bridge cannot
 # be seized and they reach the frontmost app. F14/F15 are brightness keys and
@@ -39,6 +42,7 @@ BUTTON_5 = 0x10
 QUIET_S = 1.0  # how long "nothing arrives" is watched for
 EVENT_TIMEOUT_S = 3.0
 RECONNECT_TIMEOUT_S = 60.0
+RESTART_TIMEOUT_S = 15.0  # from a restart or "switch N" to "Starting on device slot"
 
 
 class Failure(Exception):
@@ -108,10 +112,12 @@ class Board:
 
     def seen(self, pattern, timeout=EVENT_TIMEOUT_S):
         """Like expect(), but also matches lines printed before, back to when
-        the port was opened."""
-        if any(re.search(pattern, line) for line in self.history):
-            return
-        self.expect(pattern, timeout)
+        the port was opened. Returns the match."""
+        for line in self.history:
+            match = re.search(pattern, line)
+            if match:
+                return match
+        return self.expect(pattern, timeout)
 
     def key(self, modifiers=0, *keys):
         codes = list(keys) + [0] * (6 - len(keys))
@@ -150,6 +156,9 @@ class Observer:
         self.events = queue.Queue()
         self.verbose = verbose
         self.device = None
+        # The observer matched the bridge but could not open it: the bridge is
+        # on this Mac's slot, and this app lacks Input Monitoring permission.
+        self.open_failed = False
         self.process = subprocess.Popen([OBSERVER_BIN], stdout=subprocess.PIPE, text=True)
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -161,6 +170,8 @@ class Observer:
             kind = event["event"]
             if kind == "error":
                 print(f"  ! observer: {event['message']}")
+                if event["message"].startswith("open failed"):
+                    self.open_failed = True
             else:
                 self.events.put(event)
 
@@ -178,6 +189,10 @@ class Observer:
             if event["event"] == "device" and event["state"] == "added":
                 self.device = event
                 return event
+        if self.open_failed:
+            raise Failure("the bridge is connected to this Mac, but the observer "
+                          "cannot open it: grant Input Monitoring permission to the "
+                          "app running this script")
         raise Failure("the bridge never showed up as a keyboard on this Mac "
                       "(not connected, or no Input Monitoring permission)")
 
@@ -229,6 +244,21 @@ def build_observer():
     os.makedirs(os.path.dirname(OBSERVER_BIN), exist_ok=True)
     print("Building observer...")
     subprocess.run(["swiftc", "-O", OBSERVER_SRC, "-o", OBSERVER_BIN], check=True)
+
+
+def read_home_slot(path=HOME_SLOT_FILE):
+    """This Mac's slot as last seen by a run, or None if no run has seen it."""
+    try:
+        with open(path) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def write_home_slot(slot, path=HOME_SLOT_FILE):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(f"{slot}\n")
 
 
 def down(usage):
@@ -427,8 +457,59 @@ def test_inject_off_releases_held_keys(board, mac):
     board.expect(r"INJECT ON")
 
 
+def return_home(board, mac, home, left_for):
+    """Switches the board back to this Mac's slot after a test sent it to
+    `left_for`, trying once more if it does not restart, and waits for this
+    Mac to see it again."""
+    for attempt in range(2):
+        if attempt:
+            print(f"  the board did not restart on slot {home}; trying again")
+            time.sleep(2)
+        board.drain()
+        board.send(f"switch {home}")
+        try:
+            board.expect(rf"\[Config\] Starting on device slot {home}",
+                         timeout=RESTART_TIMEOUT_S)
+            break
+        except Failure:
+            pass
+    else:
+        raise Failure(f"could not switch the board back to slot {home}; it may be "
+                      f"left on slot {left_for}")
+    print(f"  waiting for slot {home} to reconnect to this Mac...")
+    return mac.wait_for_device()
+
+
+def recover_slot(board, mac, home):
+    """Called when setup never saw the bridge on this Mac, with the port just
+    opened (which restarts the board): reads the board's slot from its boot
+    log and switches it back to `home`, this Mac's slot from the last run.
+    Returns the device this Mac then sees."""
+    try:
+        slot = int(board.seen(r"\[Config\] Starting on device slot (\d)",
+                              timeout=RESTART_TIMEOUT_S).group(1))
+    except Failure:
+        raise Failure("the bridge never showed up as a keyboard on this Mac, and "
+                      "the board's slot could not be read from its boot log") from None
+    if home is None:
+        raise Failure(f"the bridge never showed up on this Mac; the board is on slot "
+                      f"{slot}; which slot is this Mac paired with? Switch back "
+                      f"with `switch M` on the serial port")
+    if slot != home:
+        print(f"  the board is on slot {slot}, not this Mac's slot {home}; "
+              f"switching back")
+        return return_home(board, mac, home, slot)
+    print(f"  the board is on this Mac's slot {slot}; waiting for it once more...")
+    try:
+        return mac.wait_for_device()
+    except Failure:
+        raise Failure(f"the board is on slot {slot}, this Mac's slot, but never showed "
+                      f"up as a keyboard here (not paired with this Mac, or no Input "
+                      f"Monitoring permission)") from None
+
+
 def make_switch_test(home, target):
-    def test_switch_sends_signal_key(board, mac):
+    def leave(board, mac):
         signal = F16 + target - 1
         board.mouse(BUTTON_5)
         check(mac, "button press", [button(5, True)])
@@ -438,14 +519,22 @@ def make_switch_test(home, target):
         # released before the signal key.
         check(mac, f"switch {target}",
               [button(5, False), down(signal), up(signal)], ordered=True)
-        # The board restarts on the target slot; bring it back for the next run.
-        board.expect(rf"\[Config\] Starting on device slot {target}", timeout=15)
+        board.expect(rf"\[Config\] Starting on device slot {target}",
+                     timeout=RESTART_TIMEOUT_S)
+
+    def test_switch_sends_signal_key(board, mac):
+        # Whatever happened, bring the board back for the next test and run.
+        try:
+            leave(board, mac)
+        except Failure as error:
+            try:
+                return_home(board, mac, home, target)
+            except Failure as stuck:
+                raise Failure(f"{error}; {stuck}") from error
+            raise
         mac.drain()
         time.sleep(2)
-        board.send(f"switch {home}")
-        board.expect(rf"\[Config\] Starting on device slot {home}", timeout=15)
-        print(f"  waiting for slot {home} to reconnect to this Mac...")
-        mac.wait_for_device()
+        return_home(board, mac, home, target)
     test_switch_sends_signal_key.__name__ = f"test_switch_{target}_sends_signal_key"
     return test_switch_sends_signal_key
 
@@ -498,25 +587,36 @@ def main():
     board = None
     failures = []
     try:
-        device = mac.wait_for_device()
+        try:
+            device = mac.wait_for_device()
+        except Failure:
+            if mac.open_failed:
+                raise
+            # Perhaps a run left the board on another slot.
+            print("  the bridge is not on this Mac; reading its slot from the board...")
+            board = Board(port, args.verbose)
+            device = recover_slot(board, mac, read_home_slot())
+            time.sleep(1)
         print(f"Observing {device['name']} (seized: {device['seized']})")
         slot = re.search(r"(\d)$", device["name"])
         if not slot:
             raise Failure(f"cannot tell this Mac's slot from {device['name']!r}")
         home = int(slot.group(1))
+        write_home_slot(home)
 
-        board = Board(port, args.verbose)
-        # On this board opening the port resets it despite DTR/RTS staying low,
-        # so wait for it to boot and reconnect before testing.
-        try:
-            board.expect(r"^rst:", timeout=1.5)
-        except Failure:
-            pass
-        else:
-            board.expect(r"READY", timeout=15)
-            print("  board restarted on open; waiting for it to reconnect...")
-            mac.wait_for_device()
-            time.sleep(1)
+        if board is None:
+            board = Board(port, args.verbose)
+            # On this board opening the port resets it despite DTR/RTS staying
+            # low, so wait for it to boot and reconnect before testing.
+            try:
+                board.expect(r"^rst:", timeout=1.5)
+            except Failure:
+                pass
+            else:
+                board.expect(r"READY", timeout=15)
+                print("  board restarted on open; waiting for it to reconnect...")
+                mac.wait_for_device()
+                time.sleep(1)
         board.drain()
         mac.drain()
 
