@@ -22,6 +22,12 @@ Status: ready-for-agent
 
 **Blocked by:** 无
 
-- [ ] 对着真板子运行，能看到 `ble_bond_0..2` 和 `nimble_bond` 下面每个 `peer_sec_1` 的对端地址。
-- [ ] `--pages` 输出 5 页的状态。
-- [ ] `--file` 解析一个已经读出的 bin 文件，结果和直接读板子一致。
+- [x] 对着真板子运行，能看到 `ble_bond_0..2` 和 `nimble_bond` 下面每个 `peer_sec_1` 的对端地址。
+- [x] `--pages` 输出 5 页的状态。
+- [x] `--file` 解析一个已经读出的 bin 文件，结果和直接读板子一致。
+
+## Comments
+
+- `.scratch/ble-bond-loss/issues/01-slot-bond-keys-lost.md` 不在当前分支（`tools/hil-hardening`）上，在 `ble-bond-loss` 分支上。留给那个分支处理：把"复现线索"第一条"读 NVS 的方法：`esptool --port <port> read_flash 0x9000 0x5000 nvs.bin`，然后按 NVS 页格式解析……"换成"读 NVS：`~/.platformio/penv/bin/python tools/nvs_dump.py --ns 'bond'`（`--help` 看参数）"。
+- 额外加了 `--save FILE`：读板子时顺便把分区镜像存下来，之后可以用 `--file` 再解析。验收第 3 条就是这样核对的：`--save` 存下的文件用 `--file` 解析，输出和直接读板子完全一致。
+- 实测（2026-12-12）：`ble_bond_0..2` 和 `nimble_bond` 下面都有 `peer_sec_1`，对端地址分别是 2c:6d:c1:e6:f8:6f、1c:f6:4c:50:6f:bd、14:b5:cd:80:f2:8e；`nimble_bond` 和当前槽位 1 的记录一样。`--pages` 输出 5 页：full、full、full、empty、active。
