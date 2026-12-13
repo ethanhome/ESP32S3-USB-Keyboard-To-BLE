@@ -16,6 +16,6 @@ Status: ready-for-agent
 
 **Blocked by:** 无
 
-- [ ] 人为制造这种情况：用串口把板子切到另一个槽位，然后跑 `run_tests.py --skip-switch`。脚本能自动切回本机槽位并继续测试，或者给出写明槽位号的提示。
-- [ ] 正常情况下 `run_tests.py` 全部通过（包括切换测试），跑完后板子仍在本机槽位。
-- [ ] `python -m py_compile tools/hil/run_tests.py` 通过。
+- [x] 人为制造这种情况：用串口把板子切到另一个槽位，然后跑 `run_tests.py --skip-switch`。脚本能自动切回本机槽位并继续测试，或者给出写明槽位号的提示。
+- [x] 正常情况下 `run_tests.py` 全部通过（包括切换测试），跑完后板子仍在本机槽位。
+- [x] `python -m py_compile tools/hil/run_tests.py` 通过。
