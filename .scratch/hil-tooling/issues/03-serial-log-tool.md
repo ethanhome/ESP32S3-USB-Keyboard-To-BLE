@@ -1,6 +1,6 @@
 # 03: 串口日志工具 tools/serial_log.py
 
-Status: ready-for-agent
+Status: resolved
 
 **背景：** 调试时经常要做这几件事：复位板子，按时长录带时间戳的日志，只看 `[USB]`、`[BLE]` 这类行，往板子发 `switch 2`、`inject off` 等命令。之前每次都临时写 pyserial 脚本，后台监听也停不干净。
 
@@ -25,7 +25,11 @@ Status: ready-for-agent
 
 **Blocked by:** 无
 
-- [ ] `--reset --seconds 20 --grep '\[(USB|BLE|Config)\]'` 能输出开机后的 USB/BLE 日志。
-- [ ] `--send 'inject off' --until 'inject off' --seconds 5` 退出码为 0。
-- [ ] 一个实例在跑时再启动第二个，报错里给出 pid；加 `--kill` 后第二个能正常运行。
-- [ ] 运行 HIL 时串口被占用，报错能指出是哪个进程。
+- [x] `--reset --seconds 20 --grep '\[(USB|BLE|Config)\]'` 能输出开机后的 USB/BLE 日志。
+- [x] `--send 'inject off' --until 'inject off' --seconds 5` 退出码为 0。
+- [x] 一个实例在跑时再启动第二个，报错里给出 pid；加 `--kill` 后第二个能正常运行。
+- [x] 运行 HIL 时串口被占用，报错能指出是哪个进程。
+
+## Comments
+
+实测不加 `--reset` 时，打开串口也会让板子重启，命令在开机期间发出会丢失。所以 `--send` 总是先等一下：打开后 1 秒内出现 `ESP-ROM:`，就等到 `After Setup End`（从 `ESP-ROM:` 算起最多 5 秒）再发；1 秒内没出现就直接发。到 `--seconds` 结束时还没发出的命令会打印 `! not sent ...`，退出码为 1。
