@@ -460,7 +460,8 @@ def test_inject_off_releases_held_keys(board, mac):
 def return_home(board, mac, home, left_for):
     """Switches the board back to this Mac's slot after a test sent it to
     `left_for`, trying once more if it does not restart, and waits for this
-    Mac to see it again."""
+    Mac to see it again. Returns that device, or None if the board had never
+    left this Mac's slot."""
     for attempt in range(2):
         if attempt:
             print(f"  the board did not restart on slot {home}; trying again")
@@ -468,14 +469,18 @@ def return_home(board, mac, home, left_for):
         board.drain()
         board.send(f"switch {home}")
         try:
-            board.expect(rf"\[Config\] Starting on device slot {home}",
-                         timeout=RESTART_TIMEOUT_S)
+            # A board that is on `home` already does not restart.
+            match = board.expect(rf"\[Config\] Starting on device slot {home}|"
+                                 rf"\[BLE\] Already on slot {home}",
+                                 timeout=RESTART_TIMEOUT_S)
             break
         except Failure:
             pass
     else:
         raise Failure(f"could not switch the board back to slot {home}; it may be "
                       f"left on slot {left_for}")
+    if match.group(0).startswith("[BLE]"):
+        return None
     print(f"  waiting for slot {home} to reconnect to this Mac...")
     return mac.wait_for_device()
 
@@ -498,6 +503,12 @@ def recover_slot(board, mac, home):
     if slot != home:
         print(f"  the board is on slot {slot}, not this Mac's slot {home}; "
               f"switching back")
+        # Commands sent while the board is still starting may be lost; the
+        # retry in return_home() covers a board that never prints READY.
+        try:
+            board.seen(r"READY", timeout=RESTART_TIMEOUT_S)
+        except Failure:
+            pass
         return return_home(board, mac, home, slot)
     print(f"  the board is on this Mac's slot {slot}; waiting for it once more...")
     try:
@@ -509,7 +520,7 @@ def recover_slot(board, mac, home):
 
 
 def make_switch_test(home, target):
-    def leave(board, mac):
+    def switch_away(board, mac):
         signal = F16 + target - 1
         board.mouse(BUTTON_5)
         check(mac, "button press", [button(5, True)])
@@ -523,18 +534,23 @@ def make_switch_test(home, target):
                      timeout=RESTART_TIMEOUT_S)
 
     def test_switch_sends_signal_key(board, mac):
-        # Whatever happened, bring the board back for the next test and run.
+        failure = None
         try:
-            leave(board, mac)
+            switch_away(board, mac)
         except Failure as error:
-            try:
-                return_home(board, mac, home, target)
-            except Failure as stuck:
-                raise Failure(f"{error}; {stuck}") from error
-            raise
+            failure = error
+        # Whatever happened, bring the board back for the next test and run.
+        # It may still be starting on `target`.
         mac.drain()
         time.sleep(2)
-        return_home(board, mac, home, target)
+        try:
+            return_home(board, mac, home, target)
+        except Failure as stuck:
+            if failure:
+                raise Failure(f"{failure}; {stuck}") from failure
+            raise
+        if failure:
+            raise failure
     test_switch_sends_signal_key.__name__ = f"test_switch_{target}_sends_signal_key"
     return test_switch_sends_signal_key
 
@@ -613,7 +629,7 @@ def main():
             except Failure:
                 pass
             else:
-                board.expect(r"READY", timeout=15)
+                board.expect(r"READY", timeout=RESTART_TIMEOUT_S)
                 print("  board restarted on open; waiting for it to reconnect...")
                 mac.wait_for_device()
                 time.sleep(1)

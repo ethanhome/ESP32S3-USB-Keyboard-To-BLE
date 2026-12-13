@@ -90,6 +90,15 @@ class ReturnHomeTest(FastTest):
         self.assertEqual(board.sent, ["switch 2", "switch 2"])
         self.assertEqual(mac.outcomes, [])
 
+    def test_accepts_a_board_that_never_left(self):
+        # The test failed before the switch happened; the board stays put and
+        # this Mac never loses it.
+        board = ScriptedBoard(replies={"switch 2": [["[Serial] switch 2",
+                                                     "[BLE] Already on slot 2"]]})
+        mac = ScriptedMac()
+        run_tests.return_home(board, mac, home=2, left_for=1)
+        self.assertEqual(board.sent, ["switch 2"])
+
     def test_names_the_slot_the_board_may_be_left_on(self):
         board = ScriptedBoard(replies={"switch 2": [[], []]})
         with self.assertRaisesRegex(run_tests.Failure, "may be left on slot 1"):
@@ -104,7 +113,7 @@ class RecoverSlotTest(FastTest):
     NOT_SEEN = run_tests.Failure("the bridge never showed up")
 
     def test_switches_a_board_on_another_slot_back_to_this_mac(self):
-        board = ScriptedBoard(boot=starting(1)[2:],
+        board = ScriptedBoard(boot=starting(1)[2:] + ["READY"],
                               replies={"switch 2": [starting(2)]})
         mac = ScriptedMac(DEVICE)
         self.assertEqual(run_tests.recover_slot(board, mac, home=2), DEVICE)
