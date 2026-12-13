@@ -10,8 +10,8 @@ int8_t clampToReport(int32_t value) {
 }
 } // namespace
 
-void MouseMerger::onReport(uint16_t mouse, uint8_t buttons, int8_t x, int8_t y,
-                           int8_t wheel) {
+void MouseMerger::onReport(uint16_t mouse, uint8_t buttons, int16_t x,
+                           int16_t y, int16_t wheel) {
   size_t i = 0;
   while (i < _mouseCount && _mice[i].id != mouse)
     i++;

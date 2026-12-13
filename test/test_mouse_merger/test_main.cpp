@@ -49,6 +49,21 @@ void test_summed_movement_is_clamped_and_the_rest_carries_over() {
   assertNothing();
 }
 
+void test_one_large_16_bit_move_comes_out_over_several_reports() {
+  merger.onReport(MOUSE_A, 0, 300, -300, 0);
+  assertNext(0, 127, -127, 0);
+  assertNext(0, 127, -127, 0);
+  assertNext(0, 46, -46, 0);
+  assertNothing();
+}
+
+void test_a_large_16_bit_wheel_comes_out_over_several_reports() {
+  merger.onReport(MOUSE_A, 0, 0, 0, -200);
+  assertNext(0, 0, 0, -127);
+  assertNext(0, 0, 0, -73);
+  assertNothing();
+}
+
 void test_press_and_release_between_takes_both_come_out_in_order() {
   merger.onReport(MOUSE_A, 0, 4, 0, 0);
   merger.onReport(MOUSE_A, LEFT, 2, 0, 0);
@@ -149,6 +164,8 @@ int main() {
   UNITY_BEGIN();
   RUN_TEST(test_one_mouse_reports_come_out_unchanged);
   RUN_TEST(test_summed_movement_is_clamped_and_the_rest_carries_over);
+  RUN_TEST(test_one_large_16_bit_move_comes_out_over_several_reports);
+  RUN_TEST(test_a_large_16_bit_wheel_comes_out_over_several_reports);
   RUN_TEST(test_press_and_release_between_takes_both_come_out_in_order);
   RUN_TEST(test_a_click_with_no_movement_is_still_two_reports);
   RUN_TEST(test_two_mice_buttons_are_or_ed_and_movement_added);

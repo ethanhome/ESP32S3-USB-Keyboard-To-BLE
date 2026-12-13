@@ -248,8 +248,14 @@ void USBManager::hid_host_interface_callback(
         if (_keyboardCb)
           _keyboardCb(data, data_length);
       } else if (isBootInterface(dev_params, HID_PROTOCOL_MOUSE)) {
-        if (_mouseCb)
-          _mouseCb(mouseIdOf(dev_params), data, data_length);
+        // Boot protocol: buttons, X, Y, and the wheel if the mouse sends it.
+        if (_mouseCb && data_length >= 3) {
+          const MouseInput input = {
+              data[0], static_cast<int8_t>(data[1]),
+              static_cast<int8_t>(data[2]),
+              static_cast<int8_t>(data_length >= 4 ? data[3] : 0)};
+          _mouseCb(mouseIdOf(dev_params), input);
+        }
       }
     }
     break;
