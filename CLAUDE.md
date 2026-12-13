@@ -11,3 +11,7 @@ Default five-role vocabulary (needs-triage, needs-info, ready-for-agent, ready-f
 ### Domain docs
 
 Single-context: `GLOSSARY.md` at the repo root, ADRs in `docs/adr/`. See `docs/agents/domain.md`.
+
+## 板子调试
+
+看板子串口日志、复位板子、给板子发串口命令：用 `~/.platformio/penv/bin/python tools/serial_log.py`（`--help` 看参数；系统 python3 没有 pyserial）。
