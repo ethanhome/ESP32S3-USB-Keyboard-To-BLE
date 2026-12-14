@@ -18,6 +18,13 @@ jobs:
           path: ~/.platformio
           key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
       - run: pip install platformio==6.2.0
+      - name: Markdown links
+        run: python tools/check_links.py
+      - name: Tool tests
+        run: >-
+          python -m unittest
+          tools/test_check_links.py tools/test_nvs_dump.py
+          tools/test_serial_log.py tools/hil/test_run_tests.py
       - name: Native unit tests
         run: pio test -e native
       - name: Firmware build
