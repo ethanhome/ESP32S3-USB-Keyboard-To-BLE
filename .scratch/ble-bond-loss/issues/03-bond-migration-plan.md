@@ -46,3 +46,5 @@
 
 - 板子在各槽位的地址：`BLEManager` 把 base MAC 的最低 4 位设成槽位号，BT 地址是 base MAC + 2。04 要按同样的方法算出三个槽位的地址，传给 `plan`；可以在开机日志里打出来，和 `nvs_dump` 里 `local_irk` 的地址对一下。
 - 迁移后的 `our_sec`/`peer_sec` 来自不同的命名空间，`bond_count` 会有重复（比如都是 1）。NimBLE 只用 `bond_count` 给记录排序、决定溢出时删哪台，而溢出由 02 的模块决定，所以影响不大。
+- 三台电脑各 4 条 CCCD，迁移后是 `cccd_sec_1..12`。NimBLE 默认 CCCD 上限是 8，只读 `cccd_sec_1..8`，多出的会被悄悄忽略。所以 spec 里的容量调整（CCCD 上限 16、配对上限 4）必须和迁移一起上，或者更早。
+- 因为同一台电脑已在别的槽位而被跳过的槽位，`missing` 是空的，原因在 `sameComputerAs` 里，打日志时要单独处理。

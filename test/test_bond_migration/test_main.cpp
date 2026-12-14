@@ -77,6 +77,8 @@ std::vector<Record> concat(std::initializer_list<std::vector<Record>> parts) {
   return all;
 }
 
+// Test names count slots from 1 as the user does; code indexes them from 0.
+
 // The field state of 2026-12-14: slot 2 (index 1) current, holding only
 // local_irk and peer_sec; slots 1 and 3 complete in their backups.
 std::vector<Record> fieldRecords() {
@@ -235,15 +237,17 @@ void test_slot_holding_a_replaced_computer_migrates_the_newest_pairing() {
   // OLD paired on slot 1 first (bond count 1), then WIN replaced it.
   auto records = completeSlot(backupOf(0), WIN, BOARD[0], 0x10);
   for (auto &r : records)
-    if (r.key == "our_sec_1" || r.key == "peer_sec_1")
-      r.blob[8] = 2;
+    if (r.key == "our_sec_1")
+      r.blob = secOf(WIN, 2, 0x10);
+    else if (r.key == "peer_sec_1")
+      r.blob = secOf(WIN, 2, 0x11);
   records.push_back({backupOf(0), "our_sec_2", secOf(OLD, 1, 0x50)});
   records.push_back({backupOf(0), "peer_sec_2", secOf(OLD, 1, 0x51)});
   records.push_back({backupOf(0), "cccd_sec_5", blobOf(OLD, 16, 0x50)});
   const Plan plan = BondMigration::plan(records, 1, BOARD);
 
   assertSame(WIN, plan.owners[0]);
-  TEST_ASSERT_EQUAL_HEX8(0x10, (*written(plan, "our_sec_1"))[20]);
+  assertWritten(plan, "our_sec_1", secOf(WIN, 2, 0x10));
   TEST_ASSERT_NULL(written(plan, "our_sec_2"));
   TEST_ASSERT_NULL(written(plan, "cccd_sec_5"));
   TEST_ASSERT_EQUAL(9, plan.writes.size());

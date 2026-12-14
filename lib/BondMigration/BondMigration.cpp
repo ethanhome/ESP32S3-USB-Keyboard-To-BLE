@@ -110,11 +110,11 @@ std::optional<PeerAddress> computerOf(const std::vector<Entry> &entries) {
 
 Plan plan(const std::vector<Record> &records, uint8_t currentSlot,
           const std::array<PeerAddress, SlotBonds::NUM_SLOTS> &slotAddresses) {
-  Plan plan{};
+  Plan migration{};
   std::map<std::string, int> lastNumber;
   const auto write = [&](const Entry &e) {
     const int number = ++lastNumber[e.kind];
-    plan.writes.push_back(
+    migration.writes.push_back(
         {STORE, e.kind + "_" + std::to_string(number), *e.blob});
   };
 
@@ -122,15 +122,15 @@ Plan plan(const std::vector<Record> &records, uint8_t currentSlot,
     const std::string source =
         slot == currentSlot ? STORE : "ble_bond_" + std::to_string(slot);
     const auto entries = sourceEntries(records, source);
-    auto &result = plan.slots[slot];
+    auto &result = migration.slots[slot];
 
     const auto computer = computerOf(entries);
-    const auto kindsOf = [&](const char *kind) {
+    const auto computerEntries = [&](const char *kind) {
       return computer ? entriesFor(entries, kind, *computer)
                       : std::vector<const Entry *>{};
     };
-    const auto ourSecs = kindsOf(OUR_SEC);
-    const auto peerSecs = kindsOf(PEER_SEC);
+    const auto ourSecs = computerEntries(OUR_SEC);
+    const auto peerSecs = computerEntries(PEER_SEC);
     const auto localIrks = entriesFor(entries, LOCAL_IRK, slotAddresses[slot]);
     if (ourSecs.empty())
       result.missing.push_back(OUR_SEC);
@@ -142,13 +142,13 @@ Plan plan(const std::vector<Record> &records, uint8_t currentSlot,
       continue;
 
     for (uint8_t earlier = 0; earlier < slot; earlier++)
-      if (plan.owners[earlier] == computer)
+      if (migration.owners[earlier] == computer)
         result.sameComputerAs = earlier;
     if (result.sameComputerAs)
       continue;
 
     result.computer = computer;
-    plan.owners[slot] = computer;
+    migration.owners[slot] = computer;
     // The newest our_sec and peer_sec: an address has one of each in a
     // healthy store.
     const auto newest = [](const std::vector<const Entry *> &found) {
@@ -160,12 +160,12 @@ Plan plan(const std::vector<Record> &records, uint8_t currentSlot,
     write(*newest(ourSecs));
     write(*newest(peerSecs));
     for (const char *kind : PER_COMPUTER)
-      for (const Entry *e : kindsOf(kind))
+      for (const Entry *e : computerEntries(kind))
         write(*e);
     write(*localIrks.front());
-    for (const Entry *e : kindsOf(RPA_REC))
+    for (const Entry *e : computerEntries(RPA_REC))
       write(*e);
   }
-  return plan;
+  return migration;
 }
 } // namespace BondMigration
