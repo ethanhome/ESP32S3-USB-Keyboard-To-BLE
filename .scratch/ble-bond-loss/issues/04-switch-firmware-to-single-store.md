@@ -35,3 +35,4 @@
 - 迁移前先把 `nimble_bond` 备份进 `ble_bond_<当前槽位>` 并置 `restore_bonds=1`，因为 `nimble_bond` 是当前槽位唯一的一份，迁移中途断电后要能从备份重做。
 - 配对完成时先写归属表、再删旧电脑；并先确认新电脑的 `our_sec`、`peer_sec` 确实存进去（NimBLE 写入失败也会报 bonded），否则不改归属。
 - NVS 备份：`.pio/nvs-backup-2026-12-14.bin`。真板迁移结果：槽位 1、3 迁移，槽位 2 缺 `our_sec` 被跳过。
+- 槽位 2 已在 Mac mini 上重新配对，归属表槽位 2 = `1c:f6:4c:50:6f:bd`，重启后直接加密重连。槽位 2 没有 `local_irk`（NimBLE 只新写一条），用户决定接受并改文档。HIL 常规测试因 Input Monitoring 权限未跑。
