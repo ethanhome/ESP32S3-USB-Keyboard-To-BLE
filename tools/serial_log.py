@@ -61,16 +61,18 @@ class BannerFilter:
         return not line.strip() or line.lstrip().startswith(tuple(BOX_CHARS))
 
 
-def run(ser, *, out, log, seconds=None, grep=None, no_banner=False, until=None,
+def run(ser, *, out, log, seconds=None, grep=None, no_banner=False, until=(),
         sends=(), clock=time.monotonic, now=datetime.datetime.now):
     """Read lines from `ser` until `seconds` pass, sending `sends` once the
     board is up. Every line goes to `log`; lines that pass the filters go to
-    `out`. Returns the exit code: with `until`, 0 once a line matches it and 1
-    if time runs out first; else 1 if a command was never sent, or 0."""
+    `out`. Returns the exit code: with `until` patterns, 0 once lines after
+    the sends have matched each pattern in turn and 1 if time runs out first;
+    else 1 if a command was never sent, or 0."""
     start = clock()
     pending = b""
     banner = BannerFilter() if no_banner else None
     sends = list(sends)
+    waiting_for = list(until)
     reboot_at = None
 
     def stamp_and_log(text):
@@ -85,7 +87,7 @@ def run(ser, *, out, log, seconds=None, grep=None, no_banner=False, until=None,
         sends.clear()
 
     def take(raw):
-        """Handles one line; True if it matches `until`."""
+        """Handles one line; True once it matches the last `until` pattern."""
         nonlocal reboot_at
         line = raw.decode("utf-8", "replace").rstrip("\r")
         stamped = stamp_and_log(line)
@@ -95,7 +97,10 @@ def run(ser, *, out, log, seconds=None, grep=None, no_banner=False, until=None,
             reboot_at = clock()
         elif sends and reboot_at is not None and BOOT_DONE in line:
             send_all()
-        return until is not None and re.search(until, line) is not None
+        if waiting_for and not sends and re.search(waiting_for[0], line):
+            waiting_for.pop(0)
+            return not waiting_for
+        return False
 
     while seconds is None or clock() - start < seconds:
         if sends and (clock() - start >= BOOT_START_S if reboot_at is None
@@ -110,7 +115,7 @@ def run(ser, *, out, log, seconds=None, grep=None, no_banner=False, until=None,
         return 0
     for cmd in sends:
         out.write(stamp_and_log(f"! not sent, time ran out before the board was up: {cmd}"))
-    return 0 if until is None and not sends else 1
+    return 0 if not until and not sends else 1
 
 
 def process_command(pid):
@@ -196,8 +201,9 @@ def main():
                         help="send CMD plus newline once the board is up; repeatable")
     parser.add_argument("--grep", metavar="REGEX", type=regex, help="only print lines matching REGEX")
     parser.add_argument("--no-banner", action="store_true", help="hide the boot chip/memory tables and boxes")
-    parser.add_argument("--until", metavar="REGEX", type=regex,
-                        help="exit 0 at the first line matching REGEX, or 1 if --seconds runs out first")
+    parser.add_argument("--until", action="append", default=[], metavar="REGEX", type=regex,
+                        help="exit 0 once lines after any --send have matched each --until "
+                             "REGEX in turn, or 1 if --seconds runs out first; repeatable")
     parser.add_argument("--kill", action="store_true", help="stop an already running serial_log first")
     args = parser.parse_args()
 
@@ -217,7 +223,7 @@ def main():
                 return run(ser, out=sys.stdout, log=log, seconds=args.seconds, grep=args.grep,
                            no_banner=args.no_banner, until=args.until, sends=args.send)
             except KeyboardInterrupt:
-                return 0 if args.until is None else 1
+                return 0 if not args.until else 1
     except Error as e:
         print(f"serial_log: {e}", file=sys.stderr)
         return 2
