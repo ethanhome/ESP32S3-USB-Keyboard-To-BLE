@@ -22,7 +22,7 @@
 class Bridge {
 public:
   /**
-   * @brief Initializes the application: loads preferences, migrates bonds once, starts BLE and USB.
+   * @brief Initializes the application: loads preferences and the slot owner table, starts BLE and USB.
    */
   static void begin();
 

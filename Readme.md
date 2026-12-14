@@ -88,11 +88,11 @@ slot's previous computer, and leaves the other two slots alone.
 All three slots' pairings are kept together, so switching slots never copies
 or rewrites them.
 
-**Upgrading from a version that copied pairings per slot:** no pairing again
-is needed. On its first boot the new firmware moves every slot's pairing into
-the shared store and logs one `[Migrate] Slot N: ...` line per slot. A slot
-whose saved pairing was incomplete is logged as `skipped, missing ...`; for
-that slot only, forget "USB-BLE Dev N" on its computer and pair it again.
+**Upgrading from a version that copied pairings per slot:** this firmware no
+longer moves the old per-slot pairings into the shared store, so every slot
+must be paired again: forget "USB-BLE Dev N" on each computer and pair it on
+its slot. To keep the pairings instead, first flash commit `283baa0`, which
+moves them over on its first boot, and then this version.
 
 ### Switching a Shared Monitor Too
 
