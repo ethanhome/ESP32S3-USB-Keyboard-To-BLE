@@ -14,7 +14,7 @@
 
 **Blocked by:** 无（可以立即开始）
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [x] `pio test -e native` 覆盖以下场景，并全部通过：空槽位第一次配对、替换槽位原来的电脑、同一台电脑重新配对、电脑换槽位、溢出时有孤儿、溢出时没有孤儿、开机清理孤儿。
 - [x] 模块只用地址和槽位号作为输入输出，不包含任何 NimBLE 或 NVS 的头文件。
@@ -31,3 +31,9 @@
 - 每个有主的槽位一条记录，key 是 `owner_N`，N 是槽位号，从 0 开始，和 `slot`、`ble_bond_N` 一致：`owner_0`、`owner_1`、`owner_2`。槽位没有电脑时，没有这条记录。
 - 值是 7 字节的 blob：第 0 字节是地址类型（NimBLE `ble_addr_t.type`，0 = public，1 = random static），第 1～6 字节是 `ble_addr_t.val[0..5]`，即低字节在前。
 - `nvs_dump` 显示时，按 `val[5]:val[4]:…:val[0]` 的顺序格式化成 `aa:bb:cc:dd:ee:ff`，和 NimBLE 日志里的地址写法一致；槽位号显示成 `N+1`。例：blob `00 66 55 44 33 22 11` → `owner_1`：槽位 2，public，`11:22:33:44:55:66`。
+
+### 给 04 接线的注意事项（来自 code review）
+
+- `onPaired` 要求槽位号小于 `NUM_SLOTS`，不检查越界，调用方负责。`SlotBonds::NUM_SLOTS` 和 `src/Config.h` 的 `NUM_DEVICE_SLOTS` 现在是两个常量，接线时让一个引用另一个（或加 `static_assert`）。
+- `overflowVictim` 返回 `bonded` 里第一个不属于任何槽位的电脑。"先配新的、再删旧的"时，正在配对的电脑还没进归属表，也算孤儿。接线时要确认传进来的 `bonded` 不包含正在配对的那台（或者它排在旧孤儿后面），否则溢出时可能把它自己删掉。
+- 归属表损坏、同一台电脑出现在两个槽位时，`onPaired` 不会删除仍被另一个槽位占着的电脑。

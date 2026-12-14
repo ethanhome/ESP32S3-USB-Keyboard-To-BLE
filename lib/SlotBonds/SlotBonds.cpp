@@ -1,38 +1,31 @@
 #include "SlotBonds.h"
 #include <string.h>
 
+namespace SlotBonds {
 bool operator==(const PeerAddress &a, const PeerAddress &b) {
   return a.type == b.type && memcmp(a.val, b.val, sizeof(a.val)) == 0;
-}
-
-namespace SlotBonds {
-PairedDecision onPaired(const Owners &owners, uint8_t slot,
-                        const PeerAddress &peer) {
-  PairedDecision d{owners, std::nullopt};
-  if (owners[slot] && !(*owners[slot] == peer))
-    d.forget = owners[slot];
-  for (auto &owner : d.owners)
-    if (owner && *owner == peer)
-      owner.reset();
-  d.owners[slot] = peer;
-  return d;
 }
 
 namespace {
 bool ownsAny(const Owners &owners, const PeerAddress &peer) {
   for (const auto &owner : owners)
-    if (owner && *owner == peer)
+    if (owner == peer)
       return true;
   return false;
 }
 } // namespace
 
-std::optional<PeerAddress> overflowVictim(const Owners &owners,
-                                          const std::vector<PeerAddress> &bonded) {
-  for (const auto &peer : bonded)
-    if (!ownsAny(owners, peer))
-      return peer;
-  return std::nullopt;
+PairedDecision onPaired(const Owners &owners, uint8_t slot,
+                        const PeerAddress &peer) {
+  PairedDecision d{owners, std::nullopt};
+  for (auto &owner : d.owners)
+    if (owner == peer)
+      owner.reset();
+  d.owners[slot] = peer;
+  const auto &previous = owners[slot];
+  if (previous && *previous != peer && !ownsAny(d.owners, *previous))
+    d.forget = previous;
+  return d;
 }
 
 std::vector<PeerAddress> orphans(const Owners &owners,
@@ -42,5 +35,13 @@ std::vector<PeerAddress> orphans(const Owners &owners,
     if (!ownsAny(owners, peer))
       found.push_back(peer);
   return found;
+}
+
+std::optional<PeerAddress> overflowVictim(const Owners &owners,
+                                          const std::vector<PeerAddress> &bonded) {
+  const auto found = orphans(owners, bonded);
+  if (found.empty())
+    return std::nullopt;
+  return found.front();
 }
 } // namespace SlotBonds
