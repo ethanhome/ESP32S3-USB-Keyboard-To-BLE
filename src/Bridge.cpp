@@ -1,5 +1,4 @@
 #include "Bridge.h"
-#include "BondMigrationRun.h"
 #include "BondStore.h"
 #include <hid_usage_keyboard.h>
 
@@ -52,9 +51,7 @@ void Bridge::begin() {
   Serial.printf("[Config] Starting on device slot %d\n", _currentSlot + 1);
   _preferences.end();
 
-  // 2. Every slot's bonds live in NimBLE's store (docs/adr/0003); move them
-  // there once from the old per-slot backups.
-  BondMigrationRun::run(_currentSlot);
+  // 2. Every slot's bonds live in NimBLE's store (docs/adr/0003).
   BondStore::begin(_currentSlot);
 
   // 3. Init BLE

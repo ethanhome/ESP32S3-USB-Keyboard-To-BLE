@@ -13,7 +13,10 @@
 #include <esp_err.h>
 
 namespace BondStore {
-/** @brief Namespace of the owner table, the slot and the layout version. */
+/** @brief Namespace of the owner table, the slot and the layout version
+ * (`bond_layout`: 2 is every slot's bonds in one NimBLE store, written by the
+ * migration in commit 283baa0; firmware since then neither reads nor writes
+ * it). */
 constexpr const char *NAMESPACE = "usb-ble";
 
 /**

@@ -44,7 +44,7 @@
 
 | 触发场景 | 仍会输出的路径 |
 | --- | --- |
-| 上电、初始化、槽位切换和重启 | [main.cpp](../../src/main.cpp)、[Bridge.cpp](../../src/Bridge.cpp)、[NVSUtils.cpp](../../src/NVSUtils.cpp) 中的直接串口输出。 |
+| 上电、初始化、槽位切换和重启 | [main.cpp](../../src/main.cpp)、[Bridge.cpp](../../src/Bridge.cpp)、[BondStore.cpp](../../src/BondStore.cpp) 中的直接串口输出。 |
 | 按键、松键 | [Bridge.cpp](../../src/Bridge.cpp) 中的 `[KB]` 日志。 |
 | 蓝牙连接、断开、认证、订阅变化、通知失败 | [BLEManager.cpp](../../src/BLEManager.cpp) 中的回调和错误日志；电脑睡眠导致蓝牙断开也可能触发输出。 |
 | USB 插拔、枚举、传输或队列错误 | [USBManager.cpp](../../src/USBManager.cpp) 中的事件及错误输出。 |

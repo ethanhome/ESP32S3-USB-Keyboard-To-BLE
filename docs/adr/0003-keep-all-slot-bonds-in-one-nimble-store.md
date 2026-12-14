@@ -19,7 +19,7 @@
 - 接管 NimBLE 的存储溢出处理：溢出时只删不属于任何槽位的配对，永远不删其他槽位的电脑；没有可删的就让这次写入失败。每次开机时清理一遍不属于任何槽位的配对。
 - 容量调成配对 4、CCCD 16、CSFC 4。三台电脑各占一份，再留一个位置，用于"先配新的、再删旧的"。框架的 `sdkconfig.h` 写死了 `CONFIG_BT_NIMBLE_MAX_BONDS`、`_MAX_CCCDS`、`_MAX_CONNECTIONS`，会盖掉同名的 `-D`，所以直接用 `MYNEWT_VAL_BLE_STORE_MAX_BONDS`、`_MAX_CCCDS`、`_MAX_CSFCS` 设存储容量（CSFC 原本跟着连接数 3）；连接数不变。
 
-旧数据由一次性迁移代码搬过来。当前槽位取自 `nimble_bond`，其他槽位取自 `ble_bond_N`。只有同一台电脑的 `our_sec`、`peer_sec` 和本槽位的 `local_irk` 都在时才迁移，残缺的槽位记为"没有电脑"。迁移先把源数据全部读进内存，写完后再写 `bond_layout=2`，最后才删除 `ble_bond_N`。中途断电的话，下次开机会从头重做。迁移在真板上确认成功后，迁移代码就删掉。
+旧数据由一次性迁移代码搬过来。当前槽位取自 `nimble_bond`，其他槽位取自 `ble_bond_N`。只有同一台电脑的 `our_sec`、`peer_sec` 和本槽位的 `local_irk` 都在时才迁移，残缺的槽位记为"没有电脑"。迁移先把源数据全部读进内存，写完后再写 `bond_layout=2`，最后才删除 `ble_bond_N`。中途断电的话，下次开机会从头重做。迁移在真板上确认成功后，迁移代码和 `ble_bond_N`、`restore_bonds` 的读写都已删掉（ticket 06）；最后一个带迁移的版本是 `283baa0`。`bond_layout=2` 留在 NVS 里，将来布局再变时用它判断；之后的固件不读也不写它，所以没跑过迁移的板子（包括之后新刷的板子）没有这个值。
 
 ## 考虑过的其他方案
 
