@@ -31,7 +31,39 @@ Status: needs-triage
 
 丢失的时间点只能确定一个上限：当天第一次跑 HIL 切换测试（`switch 1`）时，板子在槽位 1 已经是 531 循环。也就是说，在那之前 `ble_bond_0` 就已经缺了这两条记录。
 
-## 怀疑方向（都未证实）
+## 2026-12-14 第二次现场：槽位 2（Mac mini）
+
+从槽位 1（Win10）切回槽位 2，Mac mini（`1c:f6:4c:50:6f:bd`）连不上。Mac 的蓝牙设置里还有 "USB-BLE Dev 2"。
+
+`tools/nvs_dump.py` 读出的 NVS：
+
+| 命名空间 | 有哪些记录 |
+|---|---|
+| `ble_bond_0`（槽位 1，Win10，已重新配对） | 完整 |
+| `ble_bond_1`（槽位 2，Mac） | 只有 `local_irk_1`、`peer_sec_1`；**没有 `our_sec_1`、`cccd_sec_1..4`、`csfc_sec_1`、`rpa_rec_1`** |
+| `ble_bond_2`（槽位 3） | 完整 |
+| `nimble_bond` | 和 `ble_bond_1` 一模一样（开机时从它恢复） |
+
+`--pages`：page 0 full（61 条已写入 / 65 条已擦除），page 1 active（剩 40 个空条目），page 2 empty，page 3 full（68 / 58），page 4 full（3 / 123）。只剩一个空闲页。
+
+最后一次从槽位 2 往外保存，是 2026-12-13 01:11:13 的 HIL `switch 1`：板子刚开机，Mac 正在重连（`Authentication: encrypted=1 bonded=1`）。那次连接能加密，说明当时 `nimble_bond` 里还有 `our_sec`，所以是这次保存拷出了残缺的 `ble_bond_1`。
+
+**两次丢的条目不一样**：第一次丢的是 `peer_sec` 和 `our_sec`，`cccd` 还在；这次 `peer_sec` 还在，`our_sec`、`cccd`、`csfc`、`rpa_rec` 都丢了。NimBLE 删 peer 有固定顺序（`ble_store_util_delete_peer`：our_sec → peer_sec → cccd → …），配对时也是先写 `our_sec` 再写 `peer_sec`，哪种顺序都解释不了这两种组合。另外，已配对的电脑重连时，NimBLE 只在 RAM 里原地覆盖记录，条数不变，`ble_store_nvs.c` 的 persist 函数不会写 NVS。所以下面的方向 2、3 基本可以排除。
+
+## 根因：`copyNamespace` 边遍历边写，NVS 回收页会把迭代器截断
+
+`NVSUtils::copyNamespace` 用 `nvs_entry_find`/`nvs_entry_next` 遍历源命名空间，同时往同一个分区写目标命名空间。ESP-IDF v5.5 源码：
+
+- `nvs_storage.cpp` `Storage::nextEntry`：迭代器只存一个页指针 `it->page`，沿着 `mPageList` 用 `++page` 往后走，直到 `mPageManager.end()`。
+- `nvs_pagemanager.cpp` `PageManager::requestNewPage`：活动页写满、空闲页只剩一个时，选空闲条目最多的页回收。先把它的有效条目搬到新激活的页，再擦掉旧页，然后从 `mPageList` 摘下，`push_back` 到 `mFreePageList`。
+
+如果迭代器这时正停在被回收的那页，`++page` 就会走到空闲链表的末尾，迭代提前结束。这一页及之后各页里剩下的源条目都没有被拷贝，没有报错，也不会崩溃；目标命名空间之前已经 `nvs_erase_all` 过了。被拷走的是哪些条目，取决于当时各条目落在哪一页，所以每次丢的组合都不同。
+
+现场的条件都符合：只剩一个空闲页，page 4 几乎全是已擦除条目（会被优先回收），页序号很高。每次切换都要整块擦写 `ble_bond_N` 和 `nimble_bond`，所以回收很频繁。
+
+**还没有在板子上专门复现。**结论来自对照源码推理，能解释两次现场的所有细节。
+
+## 怀疑方向（第一次现场时写的；2、3 已被上面的分析排除）
 
 1. **`NVSUtils::copyNamespace` 不检查任何返回值。** 切换槽位时会先 `nvs_erase_all` 清空目标命名空间，再逐条 `nvs_get_*`/`nvs_set_*` 拷贝。只要中途有一次写入失败，或者 malloc 失败，这条记录就会被静默丢掉，而清空已经执行了，无法回滚。
 2. **`saveSlotBonds` 和 NimBLE 并发。** 保存发生在 `Bridge::switchToSlot` 里，这时 NimBLE 还在运行，可能正好在改写 `nimble_bond`（例如电脑正在重连、重新加密或重复配对）。
@@ -48,5 +80,5 @@ Status: needs-triage
 
 ## 复现线索
 
-- 读 NVS 的方法：`esptool --port <port> read_flash 0x9000 0x5000 nvs.bin`，然后按 NVS 页格式解析（每页 4096 字节，32 字节页头，32 字节状态位图，126 个 32 字节条目）。
+- 读 NVS：`~/.platformio/penv/bin/python tools/nvs_dump.py --ns 'bond'`（`--help` 看参数）。
 - 反复切换槽位（尤其是电脑正在重连时），然后检查各个 `ble_bond_N` 里 `peer_sec_1` 是否还在。
