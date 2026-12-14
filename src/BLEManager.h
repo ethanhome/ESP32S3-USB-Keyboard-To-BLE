@@ -9,6 +9,7 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <NimBLEHIDDevice.h>
+#include <SlotBonds.h>
 
 class BLEManager {
 public:
@@ -40,6 +41,12 @@ public:
    * @param x, y, wheel Relative movement.
    */
   void sendMouseReport(uint8_t buttons, int8_t x, int8_t y, int8_t wheel);
+
+  /**
+   * @brief The board's public BLE address on a slot, which keys the slot's
+   * local_irk record.
+   */
+  static SlotBonds::PeerAddress slotAddress(uint8_t slot);
 
 private:
   NimBLEServer *_server;

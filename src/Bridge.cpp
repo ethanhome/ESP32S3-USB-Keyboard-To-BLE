@@ -1,5 +1,6 @@
 #include "Bridge.h"
-#include "NVSUtils.h"
+#include "BondMigrationRun.h"
+#include "BondStore.h"
 #include <hid_usage_keyboard.h>
 
 namespace {
@@ -46,18 +47,15 @@ void Bridge::begin() {
   // 1. Load saved slot
   _preferences.begin("usb-ble", false);
   _currentSlot = _preferences.getUChar("slot", 0);
-  bool restoreBonds = _preferences.getBool("restore_bonds", false);
   if (_currentSlot >= NUM_DEVICE_SLOTS)
     _currentSlot = 0;
   Serial.printf("[Config] Starting on device slot %d\n", _currentSlot + 1);
-
-  // Normal reboots retain the bonds NimBLE already persisted. Restore a slot
-  // backup only after a deliberate slot change, before starting BLE.
-  if (restoreBonds) {
-    NVSUtils::loadSlotBonds(_currentSlot);
-    _preferences.putBool("restore_bonds", false);
-  }
   _preferences.end();
+
+  // 2. Every slot's bonds live in NimBLE's store (docs/adr/0003); move them
+  // there once from the old per-slot backups.
+  BondMigrationRun::run(_currentSlot);
+  BondStore::begin(_currentSlot);
 
   // 3. Init BLE
   const char *deviceNames[NUM_DEVICE_SLOTS] = {DEVICE_NAME_1, DEVICE_NAME_2,
@@ -274,16 +272,12 @@ void Bridge::switchToSlot(uint8_t slot) {
   releaseMouse();
   sendSwitchSignal(slot);
 
-  // 2. Save current BLE bonds
-  NVSUtils::saveSlotBonds(_currentSlot);
-
-  // 3. Save new slot index
+  // 2. Save new slot index; every slot's bonds stay in NimBLE's store.
   _preferences.begin("usb-ble", false);
   _preferences.putUChar("slot", slot);
-  _preferences.putBool("restore_bonds", true);
   _preferences.end();
 
-  // 4. LED feedback
+  // 3. LED feedback
   if (LED_FEEDBACK_PIN >= 0) {
     for (int i = 0; i <= slot; i++) {
       digitalWrite(LED_FEEDBACK_PIN, HIGH);
@@ -293,7 +287,7 @@ void Bridge::switchToSlot(uint8_t slot) {
     }
   }
 
-  // 5. Cleanup USB
+  // 4. Cleanup USB
   usb_host_device_free_all();
 
   Serial.println("[System] Restarting to apply new slot settings...");

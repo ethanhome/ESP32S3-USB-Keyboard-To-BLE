@@ -36,6 +36,9 @@ PREVIEW_CHARS = 64
 # NimBLE store records begin with the peer's ble_addr_t: type, then 6 bytes
 # little-endian.
 NIMBLE_PREFIXES = ("peer_sec_", "our_sec_", "cccd_sec_", "csfc_sec_", "local_irk_")
+# The firmware's owner table (docs/adr/0003): "owner_N" in usb-ble is slot
+# N+1's computer, 7 bytes like the start of a NimBLE record.
+OWNER_NAMESPACE, OWNER_KEY = "usb-ble", re.compile(r"owner_(\d+)$")
 # Namespaces whose values may be secrets (Wi-Fi passwords): keys only.
 HIDDEN_NAMESPACES = ("nvs.net80211",)
 
@@ -105,6 +108,9 @@ def preview(ns, key, type_, value):
         text = value.split(b"\0", 1)[0].decode("utf-8", "replace")
         more = " ..." if len(text) > PREVIEW_CHARS else ""
         return f'"{text[:PREVIEW_CHARS]}"{more}'
+    owner = OWNER_KEY.match(key) if ns == OWNER_NAMESPACE else None
+    if owner and len(value) == 7:
+        return f"slot {int(owner.group(1)) + 1}: {value[6:0:-1].hex(':')} type {value[0]}"
     more = " ..." if len(value) > PREVIEW_BYTES else ""
     hex_ = value[:PREVIEW_BYTES].hex(" ") + more
     if key.startswith(NIMBLE_PREFIXES) and len(value) >= 7:

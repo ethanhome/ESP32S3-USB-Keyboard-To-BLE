@@ -22,7 +22,7 @@
 class Bridge {
 public:
   /**
-   * @brief Initializes the application: loads preferences, bonds, BLE, and USB.
+   * @brief Initializes the application: loads preferences, migrates bonds once, starts BLE and USB.
    */
   static void begin();
 
@@ -32,8 +32,7 @@ public:
   static void loop();
 
   /**
-   * @brief Switches the active device slot, saves bonds, and restarts the
-   * ESP32.
+   * @brief Switches the active device slot and restarts the ESP32.
    * @param slot New slot index (0-based).
    */
   static void switchToSlot(uint8_t slot);

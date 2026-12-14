@@ -35,7 +35,8 @@ wheel all work.
   has a single USB port and its VBUS cannot power two devices (see
   [USB Keyboard Power](#usb-keyboard-power)). A mouse on its own, without a
   keyboard, works too.
-- **After upgrading, pair every slot again.** Computers cache the old
+- **After upgrading from a keyboard-only version, pair every slot again.**
+  Computers cache the old
   keyboard-only description of the device, so the mouse does nothing until you
   remove the bridge from each computer's Bluetooth settings and pair it again,
   once per slot.
@@ -77,6 +78,21 @@ You can pair with up to **3 different devices** (e.g., PC, Laptop, Tablet) and s
 3. Switch back and forth using the key combos. Each switch restarts the ESP32-S3, so allow time for Bluetooth to reconnect.
 4. The active slot is **saved** and restored on reboot.
 5. The **LED** on GPIO 2 blinks to indicate the current slot (1, 2, or 3 blinks).
+
+**One computer per slot.** A computer can be paired on only one slot at a
+time: pairing it on another slot moves it there and empties the slot it left.
+A dual-boot computer whose systems share one Bluetooth address is therefore
+not supported on two slots. Pairing a new computer on a slot replaces the
+slot's previous computer, and leaves the other two slots alone.
+
+All three slots' pairings are kept together, so switching slots never copies
+or rewrites them.
+
+**Upgrading from a version that copied pairings per slot:** no pairing again
+is needed. On its first boot the new firmware moves every slot's pairing into
+the shared store and logs one `[Migrate] Slot N: ...` line per slot. A slot
+whose saved pairing was incomplete is logged as `skipped, missing ...`; for
+that slot only, forget "USB-BLE Dev N" on its computer and pair it again.
 
 ### Switching a Shared Monitor Too
 
