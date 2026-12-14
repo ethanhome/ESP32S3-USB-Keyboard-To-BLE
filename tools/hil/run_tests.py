@@ -21,6 +21,10 @@ import time
 import serial
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import nvs_dump  # noqa: E402
+import serial_log  # noqa: E402
+
 OBSERVER_SRC = os.path.join(ROOT, "tools", "hil", "observer.swift")
 OBSERVER_BIN = os.path.join(ROOT, ".pio", "hil", "observer")
 # This Mac's slot, kept from the last run that saw it, so setup can switch the
@@ -48,6 +52,14 @@ RESTART_TIMEOUT_S = 15.0  # from a restart or "switch N" to "Starting on device 
 # tell from injected reports.
 PHYSICAL_INPUT_LISTEN_S = 2.0
 PHYSICAL_INPUT_LISTED = 5  # how many of those changes the failure lists
+
+# The switch soak test (docs/adr/0003): each slot's computer, from the owner
+# table, must keep these records in NimBLE's store. local_irk is not checked:
+# NimBLE writes only one, so slots paired after the migration have none.
+OWNER_NAMESPACE, BOND_NAMESPACE = "usb-ble", "nimble_bond"
+BOND_RECORDS = ("our_sec", "peer_sec", "cccd_sec")
+ADDR_BYTES = 7  # a record starts with its computer's ble_addr_t
+SOAK_SWITCHES = 20
 
 
 class Failure(Exception):
@@ -77,16 +89,23 @@ class Board:
         # board; on macOS this board resets anyway, which main() allows for.
         self.port.dtr = False
         self.port.rts = False
+        self.reopen()
+
+    def reopen(self):
+        """Opens the port, after close(); history starts over."""
+        self.history = []
+        self.drain()
         self.port.open()
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
 
     def _read(self):
         buffer = b""
         while True:
             try:
                 buffer += self.port.read(4096)
-            except serial.SerialException:
-                return
+            except (serial.SerialException, OSError):
+                return  # closed, possibly mid-read
             while b"\n" in buffer:
                 raw, buffer = buffer.split(b"\n", 1)
                 line = raw.decode(errors="replace").rstrip()
@@ -101,7 +120,10 @@ class Board:
 
     def send(self, command):
         print(f"  > {command}")
-        self.port.write((command + "\n").encode())
+        try:
+            self.port.write((command + "\n").encode())
+        except serial.SerialException as error:
+            raise Failure(f"sending {command!r} failed: {error}") from None
 
     def expect(self, pattern, timeout=EVENT_TIMEOUT_S):
         deadline = time.time() + timeout
@@ -151,6 +173,43 @@ class Board:
 
     def close(self):
         self.port.close()
+        self.reader.join(timeout=1)
+        if self.reader.is_alive():
+            # A second reader after reopen() would split lines between them.
+            raise Failure(f"{self.port.port}: the reader did not stop after closing")
+
+
+def wait_for_boot(board):
+    """After opening the port: on this board that resets it despite DTR/RTS
+    staying low, so waits for READY if it restarted. True if it did."""
+    try:
+        board.expect(r"^rst:", timeout=1.5)
+    except Failure:
+        return False
+    board.expect(r"READY", timeout=RESTART_TIMEOUT_S)
+    return True
+
+
+def read_board_nvs(board):
+    """The board's NVS as nvs_dump.items() returns it. esptool cannot read
+    flash while this script holds the port, so the port is closed meanwhile
+    and reopened after, once the board has booted again."""
+    offset, size, _ = nvs_dump.nvs_partition(ROOT, [nvs_dump.FRAMEWORK_PARTITIONS])
+    board.close()
+    image, failure = None, None
+    try:
+        image = nvs_dump.read_flash(board.port.port, offset, size)
+    except serial_log.Error as error:
+        failure = f"reading NVS failed: {error}"
+    try:
+        board.reopen()
+        wait_for_boot(board)
+    except (serial.SerialException, Failure) as error:
+        failure = (f"{failure}; " if failure else "") + \
+            f"reopening {board.port.port} after reading NVS failed: {error}"
+    if failure:
+        raise Failure(failure)
+    return nvs_dump.items(image)
 
 
 class Observer:
@@ -289,6 +348,46 @@ def write_home_slot(slot, path=HOME_SLOT_FILE):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(f"{slot}\n")
+
+
+def bond_owners(nvs):
+    """{slot: computer address} from the owner table in `nvs`, as
+    nvs_dump.items() returns it."""
+    owners = {}
+    for key, _, _, value in nvs.get(OWNER_NAMESPACE, []):
+        match = re.fullmatch(r"owner_(\d+)", key)
+        if match:
+            owners[int(match.group(1)) + 1] = value[:ADDR_BYTES]
+    return owners
+
+
+def bond_problems(nvs, owners_at_start):
+    """What is wrong with the bonds in `nvs`: one line per slot whose owner
+    changed since `owners_at_start`, or whose computer lacks one of
+    BOND_RECORDS. Empty when every slot's bond is whole."""
+    # (record kind, computer address) for every record in NimBLE's store
+    records = {(re.sub(r"_\d+$", "", key), value[:ADDR_BYTES])
+               for key, _, _, value in nvs.get(BOND_NAMESPACE, [])}
+    owners = bond_owners(nvs)
+    problems = []
+    for slot in sorted(set(owners) | set(owners_at_start)):
+        if owners.get(slot) != owners_at_start.get(slot):
+            def owner_name(addr):
+                return format_addr(addr) if addr else "nobody"
+            problems.append(f"slot {slot}: owned by {owner_name(owners_at_start.get(slot))} "
+                            f"at the start, now by {owner_name(owners.get(slot))}")
+    for slot, addr in sorted(owners.items()):
+        missing = [kind for kind in BOND_RECORDS if (kind, addr) not in records]
+        if missing:
+            problems.append(f"slot {slot} ({format_addr(addr)}): missing "
+                            + ", ".join(missing))
+    return problems
+
+
+def format_addr(addr):
+    """aa:bb:cc:dd:ee:ff for a ble_addr_t: type byte, then the address
+    little-endian."""
+    return addr[6:0:-1].hex(":")
 
 
 def down(usage):
@@ -559,6 +658,25 @@ def recover_slot(board, mac, home):
                       f"Monitoring permission)") from None
 
 
+def come_home(board, mac, home, left_for, failure):
+    """Ends a test that switched the board away: brings it back to `home`
+    whatever happened, for the next test and run, then raises `failure` (with
+    any trouble coming back) if the test failed. Returns return_home()'s
+    device."""
+    # The board may still be starting on `left_for`.
+    mac.drain()
+    time.sleep(2)
+    try:
+        device = return_home(board, mac, home, left_for)
+    except Failure as stuck:
+        if failure:
+            raise Failure(f"{failure}; {stuck}") from failure
+        raise
+    if failure:
+        raise failure
+    return device
+
+
 def make_switch_test(home, target):
     def switch_away(board, mac):
         signal = F16 + target - 1
@@ -579,20 +697,57 @@ def make_switch_test(home, target):
             switch_away(board, mac)
         except Failure as error:
             failure = error
-        # Whatever happened, bring the board back for the next test and run.
-        # It may still be starting on `target`.
-        mac.drain()
-        time.sleep(2)
-        try:
-            return_home(board, mac, home, target)
-        except Failure as stuck:
-            if failure:
-                raise Failure(f"{failure}; {stuck}") from failure
-            raise
-        if failure:
-            raise failure
+        come_home(board, mac, home, target, failure)
     test_switch_sends_signal_key.__name__ = f"test_switch_{target}_sends_signal_key"
     return test_switch_sends_signal_key
+
+
+def make_switch_soak_test(home, read_nvs, switches=SOAK_SWITCHES):
+    """Switches the board round the three slots `switches` times, starting
+    from `home`, and after each switch checks with `read_nvs(board)` that every
+    slot keeps its computer and that computer's bond records. Ends back on
+    `home`, checking this Mac reconnects encrypted and receives keys."""
+    def test_switch_soak(board, mac):
+        failure = None
+        slot = home
+        try:
+            nvs = read_nvs(board)
+            owners = bond_owners(nvs)
+            problems = bond_problems(nvs, owners)
+            if home not in owners:
+                problems.insert(0, f"slot {home}, this Mac's, has no computer in "
+                                   f"the owner table")
+            if problems:
+                raise Failure("before switching: " + "; ".join(problems))
+            print(f"  owners: " + (", ".join(f"slot {s} {format_addr(a)}"
+                                             for s, a in sorted(owners.items()))
+                                   or "none"))
+            for n in range(1, switches + 1):
+                target = slot % 3 + 1
+                where = f"switch {n} of {switches}, to slot {target}"
+                board.drain()
+                board.send(f"switch {target}")
+                try:
+                    board.expect(rf"\[Config\] Starting on device slot {target}",
+                                 timeout=RESTART_TIMEOUT_S)
+                    slot = target
+                    problems = bond_problems(read_nvs(board), owners)
+                except Failure as error:
+                    raise Failure(f"{where}: {error}") from error
+                if problems:
+                    raise Failure(f"{where}: " + "; ".join(problems))
+        except Failure as error:
+            failure = error
+        if come_home(board, mac, home, slot, failure):
+            board.expect(r"\[BLE\] Authentication: encrypted=1 bonded=1",
+                         timeout=RECONNECT_TIMEOUT_S)
+        board.send("inject on")
+        board.expect(r"INJECT ON")
+        board.key(0, F13)
+        check(mac, "F13 press after switching", [down(F13)])
+        board.key(0)
+        check(mac, "F13 release after switching", [up(F13)])
+    return test_switch_soak
 
 
 def with_monctl_paused(test):
@@ -626,6 +781,10 @@ def main():
     parser.add_argument("--skip-switch", action="store_true",
                         help="skip the switch test (it restarts the board twice and "
                              "pauses monctl on this Mac)")
+    parser.add_argument("--switch-soak", action="store_true",
+                        help=f"run only the switch soak test: {SOAK_SWITCHES} slot switches, "
+                             "checking every slot's bond records in NVS after each. Not "
+                             "part of a normal run: every switch writes flash")
     parser.add_argument("--skip-usb", action="store_true",
                         help="skip the USB interface test (needs the Cherry keyboard "
                              "and a mouse on the hub)")
@@ -662,14 +821,8 @@ def main():
 
         if board is None:
             board = Board(port, args.verbose)
-            # On this board opening the port resets it despite DTR/RTS staying
-            # low, so wait for it to boot and reconnect before testing.
-            try:
-                board.expect(r"^rst:", timeout=1.5)
-            except Failure:
-                pass
-            else:
-                board.expect(r"READY", timeout=RESTART_TIMEOUT_S)
+            # Let a board that opening the port reset reconnect before testing.
+            if wait_for_boot(board):
                 print("  board restarted on open; waiting for it to reconnect...")
                 mac.wait_for_device()
                 time.sleep(1)
@@ -687,7 +840,12 @@ def main():
                     test_input_lock_blocks_mouse,
                     test_locking_releases_mouse_buttons,
                     test_inject_off_releases_held_keys]
-        if not args.skip_switch:
+        if args.switch_soak:
+            tests = []
+            soak = make_switch_soak_test(home, read_board_nvs)
+            # Every switch away from this Mac sends it a signal key.
+            injected = [soak if device["seized"] else with_monctl_paused(soak)]
+        elif not args.skip_switch:
             target = args.switch_to or (1 if home != 1 else 2)
             if target == home:
                 raise Failure("--switch-to must differ from this Mac's slot")

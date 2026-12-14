@@ -48,6 +48,26 @@ FAIL setup: 检测到来自桥接器的实体输入（例：x +12, y -3），测
 
 切回本机槽位这一步不管测试本身成功还是失败都会做；板子没有重启到本机槽位时再重试一次，还不行就在失败信息里写明板子可能停在槽位 N。测试在切换发生前就失败时，板子还在本机槽位上，固件对 `switch <本机槽位>` 只回 `[BLE] Already on slot N`、不重启，这也算切回成功。
 
+### 连续切换槽位测试（默认不跑）
+
+```bash
+~/.platformio/penv/bin/python tools/hil/run_tests.py --switch-soak
+```
+
+回归测试切换槽位弄丢配对的问题（`docs/adr/0003-keep-all-slot-bonds-in-one-nimble-store.md`）。指定 `--switch-soak` 时只跑 `test_switch_soak`，不跑上面那些测试：
+
+1. 先读一次 NVS，记下归属表（`usb-ble` 里的 `owner_N`），并检查每个有主槽位的配对是否完整。
+2. 从本机槽位出发，按 1 → 2 → 3 → 1 … 的顺序连续切换 20 次（`SOAK_SWITCHES`）。每次切换后读出 NVS 分区，检查：
+   - 归属表和开始时一样；
+   - 每个有主槽位的电脑，在 `nimble_bond` 里都有 `our_sec`、`peer_sec` 和至少一条 CCCD。不检查 `local_irk`：NimBLE 只会新写入一条，迁移后新配对的槽位没有。
+3. 切回本机槽位，确认板子日志里有 `[BLE] Authentication: encrypted=1 bonded=1`，再注入 F13，确认 Mac 收到按下和松开。
+
+失败信息写明第几次切换、切到哪个槽位、哪个槽位的电脑缺了哪些记录，例如 `switch 7 of 20, to slot 1: slot 1 (2c:6d:c1:e6:f8:6f): missing cccd_sec`。不管成功还是失败，最后都和切换测试一样切回本机槽位。
+
+读 NVS 用的是 `tools/nvs_dump.py` 的 esptool 读取，esptool 和脚本不能同时打开串口，所以每次读之前脚本先关掉串口，读完再打开、等板子重新启动。每次切换加读 NVS，板子要重启好几次，整个测试要几分钟。
+
+默认不跑，因为每次切换都要写 flash（"当前槽位"），每次都会消耗一点 flash 寿命；另外每次离开某个槽位，那个槽位的电脑都会收到信号键（F16–F18），所以三台电脑开着时它们都会收到。和切换测试一样，没独占桥接器时这台 Mac 上的 monctl 在整个测试期间暂停。改了切换、配对存储相关的固件后再跑。
+
 ### 板子停在别的槽位时
 
 每次运行认出本机槽位后，脚本把它记在 `.pio/hil/home_slot`。setup 阶段等不到这台 Mac 上的桥接器时，脚本打开串口（板子随之重启），从开机日志的 `[Config] Starting on device slot N` 读出板子当前的槽位：
