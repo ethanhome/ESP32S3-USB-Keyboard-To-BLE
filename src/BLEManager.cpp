@@ -1,4 +1,5 @@
 #include "BLEManager.h"
+#include "BondStore.h"
 #include "Config.h"
 #include <esp_mac.h>
 
@@ -43,6 +44,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
   void onAuthenticationComplete(NimBLEConnInfo &info) override {
     Serial.printf("[BLE] Authentication: encrypted=%d bonded=%d\n",
                   info.isEncrypted(), info.isBonded());
+    BondStore::onAuthenticated(info);
   }
 } serverCallbacks;
 
@@ -78,6 +80,8 @@ void BLEManager::begin(uint8_t slot, const char *deviceName) {
   // Bond and encrypt using the no-input/no-output pairing method.
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
   NimBLEDevice::setSecurityAuth(true, false, true);
+  // Before advertising, so no computer connects while bonds are deleted.
+  BondStore::attach();
   _server = NimBLEDevice::createServer();
   _server->setCallbacks(&serverCallbacks);
   _server->advertiseOnDisconnect(true);
@@ -134,12 +138,31 @@ void BLEManager::sendMouseReport(uint8_t buttons, int8_t x, int8_t y,
   _mouseInput->notify(report, sizeof(report));
 }
 
+namespace {
+// Changing the last byte based on slot ensures each slot is a unique device.
+void slotBaseMac(uint8_t slot, uint8_t mac[6]) {
+  esp_read_mac(mac, ESP_MAC_WIFI_STA);
+  mac[5] = (mac[5] & 0xF0) | (slot & 0x0F);
+}
+} // namespace
+
+SlotBonds::PeerAddress BLEManager::slotAddress(uint8_t slot) {
+  // The BLE address is the base MAC plus a fixed offset in the last byte.
+  uint8_t base[6], bt[6];
+  esp_read_mac(base, ESP_MAC_WIFI_STA);
+  esp_read_mac(bt, ESP_MAC_BT);
+  uint8_t mac[6];
+  slotBaseMac(slot, mac);
+  mac[5] += bt[5] - base[5];
+  SlotBonds::PeerAddress addr{BLE_ADDR_PUBLIC, {}};
+  for (int i = 0; i < 6; i++)
+    addr.val[i] = mac[5 - i];
+  return addr;
+}
+
 void BLEManager::setUniqueMac(uint8_t slot) {
   uint8_t mac[6];
-  esp_read_mac(mac, ESP_MAC_WIFI_STA);
-
-  // Changing the last byte based on slot ensures each slot is a unique device
-  mac[5] = (mac[5] & 0xF0) | (slot & 0x0F);
+  slotBaseMac(slot, mac);
 
   esp_err_t err = esp_base_mac_addr_set(mac);
   if (err != ESP_OK) {

@@ -110,6 +110,17 @@ class DumpTest(unittest.TestCase):
                          "  other       blob  12  01 ff ee dd cc bb aa 00 00 00 00 00\n"
                          "  peer_sec_1  blob  12  aa:bb:cc:dd:ee:ff type 1 | 01 ff ee dd cc bb aa 00 00 00 00 00\n")
 
+    def test_owner_table_shows_slot_and_address(self):
+        img = image(Page().namespace("usb-ble", 1)
+                    .blob(1, "owner_0", bytes([0, 0x6f, 0xf8, 0xe6, 0xc1, 0x6d, 0x2c]))
+                    .blob(1, "owner_2", bytes([1, 0x8e, 0xf2, 0x80, 0xcd, 0xb5, 0x14]))
+                    .u8(1, "slot", 0))
+        self.assertEqual(nvs_dump.dump(img),
+                         "[usb-ble]\n"
+                         "  owner_0  blob  7  slot 1: 2c:6d:c1:e6:f8:6f type 0\n"
+                         "  owner_2  blob  7  slot 3: 14:b5:cd:80:f2:8e type 1\n"
+                         "  slot     u8    1  0\n")
+
     def test_wifi_values_are_hidden(self):
         img = image(Page().namespace("nvs.net80211", 1).string(1, "sta.pswd", "secret"))
         self.assertEqual(nvs_dump.dump(img), "[nvs.net80211]\n  sta.pswd  str  7  (hidden)\n")

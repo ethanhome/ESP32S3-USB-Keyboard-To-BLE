@@ -21,10 +21,17 @@
 
 **Status:** ready-for-agent
 
-- [ ] 刷新固件前，用 `nvs_dump.py --save` 把 NVS 分区备份到 `.pio/` 下，文件名带日期。
-- [ ] 刷新后，开机日志显示槽位 1 和槽位 3 迁移成功；槽位 2 被跳过，并写明缺了什么。
-- [ ] `nvs_dump` 显示：布局版本号是 2；归属表里槽位 1 是 `2c:6d:c1:e6:f8:6f`，槽位 3 是 `14:b5:cd:80:f2:8e`；旧的槽位备份命名空间已经删除。
+- [x] 刷新固件前，用 `nvs_dump.py --save` 把 NVS 分区备份到 `.pio/` 下，文件名带日期。
+- [x] 刷新后，开机日志显示槽位 1 和槽位 3 迁移成功；槽位 2 被跳过，并写明缺了什么。
+- [x] `nvs_dump` 显示：布局版本号是 2；归属表里槽位 1 是 `2c:6d:c1:e6:f8:6f`，槽位 3 是 `14:b5:cd:80:f2:8e`；旧的槽位备份命名空间已经删除。
 - [ ] 切到槽位 1，Win10 直接加密连上；切到槽位 3，那台电脑直接加密连上（需要用户配合确认）。
 - [ ] 在 Mac mini 上删掉 "USB-BLE Dev 2"，在槽位 2 上重新配对，之后归属表里槽位 2 是 `1c:f6:4c:50:6f:bd`，HIL 常规测试全部通过。
 - [ ] 再次重启板子并来回切换几次，三个槽位的电脑都能连上；`nvs_dump` 里每台电脑的 `our_sec`、`peer_sec`、CCCD 都在。
-- [ ] `pio test -e native` 和 `tools/test_nvs_dump.py` 全部通过。
+- [x] `pio test -e native` 和 `tools/test_nvs_dump.py` 全部通过。
+
+## Comments
+
+- 2026-12-14：`-DCONFIG_BT_NIMBLE_MAX_*` 会被框架 `sdkconfig.h` 盖掉，改用 `MYNEWT_VAL_BLE_STORE_MAX_BONDS=4`、`_CCCDS=16`、`_CSFCS=4`，连接数保持 3；固件 ELF 里 NimBLE-Arduino 的 `ble_store_config_*` 数组大小已确认是 4/16/4/4。ADR 0003 已同步。
+- 迁移前先把 `nimble_bond` 备份进 `ble_bond_<当前槽位>` 并置 `restore_bonds=1`，因为 `nimble_bond` 是当前槽位唯一的一份，迁移中途断电后要能从备份重做。
+- 配对完成时先写归属表、再删旧电脑；并先确认新电脑的 `our_sec`、`peer_sec` 确实存进去（NimBLE 写入失败也会报 bonded），否则不改归属。
+- NVS 备份：`.pio/nvs-backup-2026-12-14.bin`。真板迁移结果：槽位 1、3 迁移，槽位 2 缺 `our_sec` 被跳过。
