@@ -88,23 +88,47 @@ class RunTest(unittest.TestCase):
 
     def test_until_exits_0_at_the_first_matching_line(self):
         board = FakeBoard(b"[BLE] Advertising\n", 1.0, b"[BLE] Connected: aa\n[USB] later\n")
-        code, out, _ = record(board, until=r"Connected", seconds=5)
+        code, out, _ = record(board, until=[r"Connected"], seconds=5)
         self.assertEqual(code, 0)
         self.assertEqual(out, "12:00:00 [BLE] Advertising\n12:00:01 [BLE] Connected: aa\n")
 
     def test_until_exits_1_on_timeout(self):
         board = FakeBoard(b"[BLE] Advertising\n")
-        code, _, _ = record(board, until=r"Connected", seconds=3)
+        code, _, _ = record(board, until=[r"Connected"], seconds=3)
         self.assertEqual(code, 1)
         self.assertGreaterEqual(board.t, 3)
 
     def test_sends_go_out_in_order_if_the_board_does_not_reboot(self):
         board = FakeBoard(1.2, b"Inject: off\n")
-        code, out, log = record(board, sends=["switch 2", "inject off"], until="Inject: off", seconds=5)
+        code, out, log = record(board, sends=["switch 2", "inject off"], until=["Inject: off"], seconds=5)
         self.assertEqual(code, 0)
         self.assertEqual(board.written, [b"switch 2\n", b"inject off\n"])
         self.assertEqual(out, "12:00:01 > switch 2\n12:00:01 > inject off\n12:00:01 Inject: off\n")
         self.assertEqual(log, out)
+
+    def test_until_ignores_lines_before_the_sends_go_out(self):
+        # Opening the port resets the board, which reconnects on its old slot
+        # before the switch is sent; only the new slot's line counts.
+        board = FakeBoard(b"ESP-ROM:esp32s3-20210327\r\n", b"Authentication: slot 2\n",
+                          b"============ After Setup End =============\r\n",
+                          1.0, b"[Config] Starting on device slot 3\n", b"Authentication: slot 3\n")
+        code, out, _ = record(board, sends=["switch 3"], until=["Authentication"], seconds=5)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[-1], "12:00:01 Authentication: slot 3")
+
+    def test_until_patterns_match_in_order(self):
+        # The old slot can reconnect just after the switch is sent, before the
+        # board reboots; waiting for the new slot's boot first skips that line.
+        board = FakeBoard(1.2, b"Authentication: slot 2\n", 1.0,
+                          b"[Config] Starting on device slot 3\n", b"Authentication: slot 3\n")
+        code, out, _ = record(board, sends=["switch 3"], until=["slot 3", "Authentication"], seconds=5)
+        self.assertEqual(code, 0)
+        self.assertEqual(out.splitlines()[-1], "12:00:02 Authentication: slot 3")
+
+    def test_until_exits_1_if_a_later_pattern_never_matches(self):
+        board = FakeBoard(b"[Config] Starting on device slot 3\n")
+        code, _, _ = record(board, until=["slot 3", "Authentication"], seconds=3)
+        self.assertEqual(code, 1)
 
     def test_sends_wait_for_a_reboot_to_finish(self):
         board = FakeBoard(b"\x00ESP-ROM:esp32s3-20210327\r\n", 2.0, b"[BLE] Advertising\n",
