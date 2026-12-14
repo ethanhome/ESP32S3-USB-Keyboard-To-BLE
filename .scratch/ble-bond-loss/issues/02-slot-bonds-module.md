@@ -16,7 +16,18 @@
 
 **Status:** ready-for-agent
 
-- [ ] `pio test -e native` 覆盖以下场景，并全部通过：空槽位第一次配对、替换槽位原来的电脑、同一台电脑重新配对、电脑换槽位、溢出时有孤儿、溢出时没有孤儿、开机清理孤儿。
-- [ ] 模块只用地址和槽位号作为输入输出，不包含任何 NimBLE 或 NVS 的头文件。
-- [ ] 归属表的 NVS key 和值格式写在本 ticket 的 Comments 里。
-- [ ] 固件 `pio run` 仍能编译通过。
+- [x] `pio test -e native` 覆盖以下场景，并全部通过：空槽位第一次配对、替换槽位原来的电脑、同一台电脑重新配对、电脑换槽位、溢出时有孤儿、溢出时没有孤儿、开机清理孤儿。
+- [x] 模块只用地址和槽位号作为输入输出，不包含任何 NimBLE 或 NVS 的头文件。
+- [x] 归属表的 NVS key 和值格式写在本 ticket 的 Comments 里。
+- [x] 固件 `pio run` 仍能编译通过。
+
+## Comments
+
+### 归属表的 NVS 格式
+
+模块在 `lib/SlotBonds/`，测试在 `test/test_slot_bonds/`。
+
+- 命名空间：`usb-ble`（和"当前槽位" `slot` 同一个命名空间）。
+- 每个有主的槽位一条记录，key 是 `owner_N`，N 是槽位号，从 0 开始，和 `slot`、`ble_bond_N` 一致：`owner_0`、`owner_1`、`owner_2`。槽位没有电脑时，没有这条记录。
+- 值是 7 字节的 blob：第 0 字节是地址类型（NimBLE `ble_addr_t.type`，0 = public，1 = random static），第 1～6 字节是 `ble_addr_t.val[0..5]`，即低字节在前。
+- `nvs_dump` 显示时，按 `val[5]:val[4]:…:val[0]` 的顺序格式化成 `aa:bb:cc:dd:ee:ff`，和 NimBLE 日志里的地址写法一致；槽位号显示成 `N+1`。例：blob `00 66 55 44 33 22 11` → `owner_1`：槽位 2，public，`11:22:33:44:55:66`。
