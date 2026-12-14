@@ -10,9 +10,14 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 在真板上显式运行这个测试，20 次切换全部通过，结束后板子在本机槽位，Mac 能收到按键。
-- [ ] 不指定时，常规 HIL 运行不包含这个测试。
-- [ ] `tools/hil/README.md` 里说明了这个测试做什么、怎么运行、为什么默认不跑。
-- [ ] `python -m py_compile tools/hil/run_tests.py` 和现有的 `test_run_tests.py` 都通过。
+- [x] 在真板上显式运行这个测试，20 次切换全部通过，结束后板子在本机槽位，Mac 能收到按键。
+- [x] 不指定时，常规 HIL 运行不包含这个测试。
+- [x] `tools/hil/README.md` 里说明了这个测试做什么、怎么运行、为什么默认不跑。
+- [x] `python -m py_compile tools/hil/run_tests.py` 和现有的 `test_run_tests.py` 都通过。
+
+## Comments
+
+- 2026-12-14：`run_tests.py --switch-soak` 只跑 `test_switch_soak`。除了工单要求的记录检查，还检查归属表和开始时一样，并要求开始时本机槽位有主，免得读错分区或归属表丢了时空跑通过。读 NVS 时先关串口、用 `nvs_dump.read_flash` 读、再重开等板子启动。
+- 真板：`--switch-soak` 两次 PASS（20 次切换，三个槽位都有主，最后切回槽位 2，Mac 加密连上并收到 F13）；常规 HIL 两次 PASS，不含这个测试。

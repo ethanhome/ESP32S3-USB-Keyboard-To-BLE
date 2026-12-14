@@ -1,4 +1,5 @@
-"""Tests for the slot recovery in tools/hil/run_tests.py. Run with:
+"""Tests for the slot recovery and the switch soak test in
+tools/hil/run_tests.py. Run with:
     ~/.platformio/penv/bin/python -m unittest tools/hil/test_run_tests.py
 """
 
@@ -228,6 +229,151 @@ class HomeSlotCacheTest(unittest.TestCase):
         with open(self.path, "w") as f:
             f.write("slot two\n")
         self.assertIsNone(run_tests.read_home_slot(self.path))
+
+
+# Bond records as nvs_dump.items() returns them: the record's first 7 bytes are
+# the computer's address, type first, then 6 bytes little-endian.
+WIN10 = bytes([0, 0x6f, 0xf8, 0xe6, 0xc1, 0x6d, 0x2c])
+MAC_MINI = bytes([0, 0xbd, 0x6f, 0x50, 0x4c, 0xf6, 0x1c])
+
+
+def owner(slot, addr):
+    return (f"owner_{slot - 1}", "blob", 7, addr)
+
+
+def record(kind, n, addr):
+    return (f"{kind}_{n}", "blob", 80, addr + bytes(73))
+
+
+def bonded(*computers):
+    """NVS with each (slot, address) owning its slot and fully bonded."""
+    records = []
+    for n, (_, addr) in enumerate(computers, 1):
+        records += [record("our_sec", n, addr), record("peer_sec", n, addr),
+                    record("cccd_sec", n, addr)]
+    return {"usb-ble": [("slot", "u8", 1, 0)]
+            + [owner(slot, addr) for slot, addr in computers],
+            "nimble_bond": records}
+
+
+class BondProblemsTest(unittest.TestCase):
+    def test_complete_bonds_have_no_problems(self):
+        nvs = bonded((1, WIN10), (2, MAC_MINI))
+        self.assertEqual(run_tests.bond_problems(nvs, run_tests.bond_owners(nvs)), [])
+
+    def test_names_the_slot_computer_and_missing_records(self):
+        nvs = bonded((1, WIN10), (2, MAC_MINI))
+        owners = run_tests.bond_owners(nvs)
+        nvs["nimble_bond"] = [r for r in nvs["nimble_bond"]
+                              if r[0] not in ("our_sec_2", "cccd_sec_2")]
+        self.assertEqual(run_tests.bond_problems(nvs, owners),
+                         ["slot 2 (1c:f6:4c:50:6f:bd): missing our_sec, cccd_sec"])
+
+    def test_another_computers_records_do_not_count(self):
+        nvs = bonded((1, WIN10), (2, MAC_MINI))
+        owners = run_tests.bond_owners(nvs)
+        nvs["nimble_bond"] = [r for r in nvs["nimble_bond"] if r[0] != "peer_sec_1"]
+        nvs["nimble_bond"].append(record("peer_sec", 3, MAC_MINI))
+        self.assertEqual(run_tests.bond_problems(nvs, owners),
+                         ["slot 1 (2c:6d:c1:e6:f8:6f): missing peer_sec"])
+
+    def test_a_slot_that_lost_its_owner_is_a_problem(self):
+        owners = run_tests.bond_owners(bonded((1, WIN10), (2, MAC_MINI)))
+        self.assertEqual(run_tests.bond_problems(bonded((1, WIN10)), owners),
+                         ["slot 2: owned by 1c:f6:4c:50:6f:bd at the start, now by nobody"])
+
+    def test_a_slot_that_changed_owner_is_a_problem(self):
+        owners = run_tests.bond_owners(bonded((1, WIN10)))
+        self.assertEqual(run_tests.bond_problems(bonded((1, MAC_MINI)), owners),
+                         ["slot 1: owned by 2c:6d:c1:e6:f8:6f at the start, "
+                          "now by 1c:f6:4c:50:6f:bd"])
+
+
+ENCRYPTED = "[BLE] Authentication: encrypted=1 bonded=1"
+
+
+class KeyedMac(ScriptedMac):
+    """ScriptedMac that also receives `keys`, the input changes each check
+    sees in turn."""
+
+    def __init__(self, *outcomes, keys=()):
+        super().__init__(*outcomes)
+        self.keys = list(keys)
+
+    def changes(self, count, timeout=None):
+        return self.keys.pop(0)
+
+
+class SwitchSoakTest(FastTest):
+    """This Mac is on slot 2; the test switches four times: 3, 1, 2, 3."""
+
+    def setUp(self):
+        super().setUp()
+        self.nvs = bonded((1, WIN10), (2, MAC_MINI))
+        self.reads = []
+
+    def read_nvs(self, board):
+        self.reads.append(board)
+        return self.nvs
+
+    def soak(self):
+        return run_tests.make_switch_soak_test(home=2, read_nvs=self.read_nvs,
+                                               switches=4)
+
+    def test_checks_after_every_switch_and_ends_home_with_keys_arriving(self):
+        board = ScriptedBoard(replies={
+            "switch 3": [starting(3), starting(3)],
+            "switch 1": [starting(1)],
+            "switch 2": [starting(2), starting(2) + [ENCRYPTED]],
+            "inject on": [["[Serial] INJECT ON"]],
+            "key 00 68 00 00 00 00 00": [["[Serial] key 00 68"]],
+            "key 00 00 00 00 00 00 00": [["[Serial] key 00 00"]],
+        })
+        mac = KeyedMac(DEVICE, keys=[[run_tests.down(run_tests.F13)],
+                                     [run_tests.up(run_tests.F13)]])
+        self.soak()(board, mac)
+        self.assertEqual(board.sent[:5], ["switch 3", "switch 1", "switch 2",
+                                          "switch 3", "switch 2"])
+        self.assertEqual(len(self.reads), 5)  # before switching, then after each
+        self.assertEqual(mac.outcomes, [])
+
+    def test_fails_when_this_macs_slot_has_no_computer_at_the_start(self):
+        # Reading the wrong flash, or a lost owner table, must not pass with
+        # nothing to check.
+        self.nvs = bonded((1, WIN10))
+        board = ScriptedBoard(replies={"switch 2": [["[BLE] Already on slot 2"]]})
+        with self.assertRaisesRegex(run_tests.Failure,
+                                    "before switching: slot 2, this Mac's, has no computer"):
+            self.soak()(board, KeyedMac())
+        self.assertEqual(board.sent, ["switch 2"])
+
+    def test_names_the_switch_slot_and_records_and_returns_home(self):
+        damaged = bonded((1, WIN10), (2, MAC_MINI))
+        damaged["nimble_bond"] = [r for r in damaged["nimble_bond"]
+                                  if r[0] != "cccd_sec_1"]
+        reads = [self.nvs, self.nvs, damaged]
+        board = ScriptedBoard(replies={"switch 3": [starting(3)],
+                                       "switch 1": [starting(1)],
+                                       "switch 2": [starting(2)]})
+        mac = KeyedMac(DEVICE)
+        soak = run_tests.make_switch_soak_test(home=2, read_nvs=lambda b: reads.pop(0),
+                                               switches=4)
+        with self.assertRaises(run_tests.Failure) as raised:
+            soak(board, mac)
+        self.assertEqual(str(raised.exception),
+                         "switch 2 of 4, to slot 1: slot 1 (2c:6d:c1:e6:f8:6f): "
+                         "missing cccd_sec")
+        self.assertEqual(board.sent, ["switch 3", "switch 1", "switch 2"])
+        self.assertEqual(mac.outcomes, [])
+
+    def test_says_where_the_board_may_be_left_when_it_cannot_return(self):
+        board = ScriptedBoard(replies={"switch 3": [starting(3)]})
+        soak = run_tests.make_switch_soak_test(
+            home=2, read_nvs=self.read_nvs, switches=4)
+        with self.assertRaisesRegex(run_tests.Failure,
+                                    "switch 2 of 4, to slot 1: board never printed.*"
+                                    "may be left on slot 3"):
+            soak(board, KeyedMac())
 
 
 if __name__ == "__main__":
